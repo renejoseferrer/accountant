@@ -1,6 +1,6 @@
 # Accountant
 
-A two-person Canadian household finance dashboard with a responsive website and installable PWA. The local Node server stores demo data in JSON; the Vercel deployment uses serverless API functions and Neon for persistent household state.
+A two-person Canadian household finance dashboard with a responsive website and installable PWA. The local Node server stores household data in JSON; the Vercel deployment uses serverless API functions and Neon for persistent household state.
 
 ## Run locally
 
@@ -10,7 +10,7 @@ A two-person Canadian household finance dashboard with a responsive website and 
 4. Choose Partner A or Partner B and use the local demo passcode `1234`.
 5. Run `npm test` for cent-accuracy, household-view, debt, and sorting checks; run `npm run build` for syntax checks.
 
-The local server stores changes in `.local-data/household.json` and leaves the tracked `data/household.json` demo seed unchanged. Local data and the demo passcode are for demonstration only.
+The local server stores changes in `.local-data/household.json` and starts new workspaces from the empty `data/household.json` seed. Local data and the demo passcode are for demonstration only.
 
 ## Deploy on Vercel
 
@@ -64,6 +64,10 @@ Expected paydays and bills remain separate from actual balances. The app include
 - Credit Score is a history and planning view, not a bureau connection. Its estimate is explicitly labeled unofficial; recorded scores can be entered manually.
 - Add investment contributions from Investments. Each is a neutral account-to-account transfer shown in Smart Ledger and Budgeting, not a household expense.
 - Close an account to exclude its balance from current totals while preserving linked history. Remove an account only when it has no linked records.
+- A signed-in partner can set the Accountant passcode from Balance Sheet → Accounts. The Accountant can read the books and manage messages, flags, and return tasks, but cannot change household financial records or settings.
+- Overview → Accountant Messages contains household notes, flags, and return reminders. A returned task creates a linked refund; a kept task requires a reason.
+- Investments shows four non-account setup placeholders until each type is set up. Enter and save room figures on that page; the initial zero is not a verified CRA value.
+- Balance Sheet → Accounts → Start fresh permanently removes household data, including receipt proof, while retaining the household name, default budget shares, and Accountant passcode. Existing deployed workspaces are not reset merely by deploying a new seed.
 
 ## Debt plan, manual entries, and grocery receipts
 

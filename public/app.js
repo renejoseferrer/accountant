@@ -237,6 +237,7 @@ function latestCreditScore() {
   const previous = entries.find((entry) => entry !== latest);
   if (latest) return { score: latest.score, date: latest.date, estimated: false, direction: previous ? (latest.score > previous.score ? "↑" : latest.score < previous.score ? "↓" : "→") : "—" };
   const cards = visibleAccounts((account) => account.kind === "liability" && /credit card/i.test(account.accountType || ""));
+  if (!cards.length && !entries.length) return { score: "Not recorded", estimated: true, unavailable: true, direction: "", revolving: 0, limits: 0, utilization: 0, onTimePayments: 0 };
   const revolving = cards.reduce((sum, account) => sum + toCents(account.shownBalance), 0);
   const limits = cards.reduce((sum, account) => sum + toCents(sharedAmount(account.limit || 0, account.owner)), 0);
   const utilization = limits ? revolving / limits : 0;
@@ -380,9 +381,33 @@ function classificationReviewMarkup() {
 }
 function flagsMarkup() {
   const flagged = allClassificationItems().flatMap((item) => classificationFlags(item).map((reason) => ({ item, reason })));
+  for (const transaction of state.transactions.filter((item) => item.type === "expense" && item.status === "Actual" && item.receiptMatchRole !== "bank-record")) {
+    const receipt = receiptForTransaction(transaction);
+    if (!receipt?.hasAttachment) flagged.push({ item: { name: transaction.merchant, merchant: transaction.merchant, date: transaction.date, transactionId: transaction.id, index: null, amountCents: amountCents(transaction, "amount"), category: transaction.category, classification: transaction.classification }, reason: "No receipt proof is attached to this expense." });
+  }
   return sectionCard("Accountant flags", "Advice only—flags never change a mark or a total.", flagged.length
-    ? `<div class="flag-list">${flagged.map(({ item, reason }) => `<article class="flag-card"><div><strong>${esc(item.name)}</strong><small>${esc(item.merchant)} · ${cad(fromCents(item.amountCents))} · ${esc(categoryLabel(item.category))} / ${esc(markLabel(item.classification))}</small><p>${esc(reason)}</p></div><div class="flag-action"><input class="input return-by-input" type="date" aria-label="Return by date"><button type="button" class="button small" data-action="return-task-create" data-transaction-id="${esc(item.transactionId)}" ${item.index === null ? "" : `data-item-index="${item.index}"`}>Consider return</button></div></article>`).join("")}</div>`
+    ? `<div class="flag-list">${flagged.map(({ item, reason }) => {
+      const id = JSON.stringify([item.transactionId, item.index, reason]);
+      const status = state.accountantFlags?.[id]?.status || "open";
+      return `<article class="flag-card"><div><strong>${esc(item.name)}</strong><small>${esc(item.merchant)} · ${dateLabel(item.date)} · ${cad(fromCents(item.amountCents))} · ${esc(categoryLabel(item.category))} / ${esc(markLabel(item.classification))} · ${esc(status)}</small><p>${esc(reason)}</p></div><div class="flag-action"><button type="button" class="button small" data-action="flag-status" data-flag-id="${esc(id)}" data-status="${status === "open" ? "dealt with" : "open"}">${status === "open" ? "Mark dealt with" : "Reopen"}</button><input class="input return-by-input" type="date" aria-label="Return by date"><button type="button" class="button small" data-action="return-task-create" data-transaction-id="${esc(item.transactionId)}" ${item.index === null ? "" : `data-item-index="${item.index}"`}>Consider return</button></div></article>`;
+    }).join("")}</div>`
     : `<div class="empty-state">No accountant flags for the current household records.</div>`);
+}
+function accountantMessagesMarkup() {
+  const messages = (state.accountantMessages || []).slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const options = allClassificationItems().filter((item) => item.amountCents > 0).map((item) =>
+    `<option value="${esc(JSON.stringify({ transactionId: item.transactionId, index: item.index }))}">${esc(item.merchant)} · ${esc(item.name)} · ${cad(fromCents(item.amountCents))}</option>`).join("");
+  return sectionCard("Accountant Messages", "Notes, flags, and return reminders for the household.", `
+    <button class="button small" data-action="message-add">+ Add message</button>
+    ${messages.map((message) => {
+      const transaction = state.transactions.find((item) => item.id === message.transactionId);
+      const flagId = `manual:${message.id}`;
+      const status = state.accountantFlags?.[flagId]?.status || "open";
+      return `<article class="flag-card"><div><strong>${esc(message.title)}</strong><small>${householdTimestampLabel(message.createdAt)} · ${esc(message.author)}${message.kind === "flag" ? ` · Flag ${esc(status)}${transaction ? ` · ${esc(transaction.merchant)} · ${dateLabel(transaction.date)} · ${cad(transaction.amount)}` : " · Record no longer available"}` : ""}</small><p>${esc(message.body)}</p></div><div class="flag-action">${message.kind === "flag" ? `<button class="button small" data-action="flag-status" data-flag-id="${esc(flagId)}" data-status="${status === "open" ? "dealt with" : "open"}">${status === "open" ? "Mark dealt with" : "Reopen"}</button>` : ""}<button class="button small" data-action="message-edit" data-message-id="${esc(message.id)}">Edit</button><button class="button small" data-action="message-delete-ask" data-message-id="${esc(message.id)}">Delete</button></div></article>`;
+    }).join("") || `<div class="empty-state">No accountant messages yet.</div>`}
+    ${flagsMarkup()}
+    <form id="returnTaskForm" class="classification-bulk"><label>Expense item <select class="select" name="item" required><option value="">Choose an expense item</option>${options}</select></label><label>Return by <input class="input" type="date" name="returnBy"></label><button class="button small primary" type="submit">Add a task</button></form>
+    ${returnTasksMarkup()}`);
 }
 function stockMarkup() {
   const rows = (state.homeStock || []).map((item) => `<div class="metric-row"><span><strong>${esc(item.name)}</strong><small>${Number(item.quantity)} at home${item.expiryDate ? ` · expires ${dateLabel(item.expiryDate)}` : ""}</small></span><button class="button small" data-action="stock-delete" data-stock-id="${esc(item.id)}">Remove</button></div>`).join("");
@@ -393,8 +418,8 @@ function returnTasksMarkup() {
   const open = tasks.filter((task) => task.status === "open");
   const completed = tasks.filter((task) => task.status !== "open").slice(0, 8);
   return sectionCard("Consider return tasks", "Open reminders stay here and on Overview until returned, kept, or dismissed.", `${open.length
-    ? `<div class="flag-list">${open.map((task) => `<article class="flag-card"><div><strong>${esc(task.itemName)}</strong><small>${esc(task.merchant)} · ${cad(fromCents(task.amountCents))}${task.returnBy ? ` · Return by ${dateLabel(task.returnBy)}` : ""}${task.returnBy && dayDiff(task.returnBy) < 0 ? ` · <span class="overdue">Overdue</span>` : ""}</small></div><div class="flag-action"><input class="input kept-reason" data-task-id="${esc(task.id)}" placeholder="Reason if kept"><button class="button small primary" data-action="return-task-finish" data-task-id="${esc(task.id)}" data-status="Returned">Returned</button><button class="button small" data-action="return-task-finish" data-task-id="${esc(task.id)}" data-status="Kept">Kept</button><button class="button small" data-action="return-task-finish" data-task-id="${esc(task.id)}" data-status="Dismissed">Dismiss</button></div></article>`).join("")}</div>`
-    : `<div class="empty-state">No open return reminders.</div>`}${completed.map((task) => `<div class="metric-row"><span>${esc(task.itemName)} · ${esc(task.status)}${task.keptReason ? ` — ${esc(task.keptReason)}` : ""}</span><small>${cad(fromCents(task.amountCents))}</small></div>`).join("")}`);
+    ? `<div class="flag-list">${open.map((task) => `<article class="flag-card"><div><strong>${esc(task.itemName)}</strong><small>${esc(task.merchant)} · ${cad(fromCents(task.amountCents))}${task.returnBy ? ` · Return by ${dateLabel(task.returnBy)}` : ""}${task.returnBy && dayDiff(task.returnBy) < 0 ? ` · <span class="overdue">Overdue</span>` : ""}</small></div><div class="flag-action"><label>Return by <input class="input task-return-by" type="date" value="${esc(task.returnBy || "")}"></label><button class="button small" data-action="return-task-edit" data-task-id="${esc(task.id)}">Save date</button><input class="input kept-reason" data-task-id="${esc(task.id)}" placeholder="Reason if kept"><button class="button small primary" data-action="return-task-finish" data-task-id="${esc(task.id)}" data-status="Returned">Returned</button><button class="button small" data-action="return-task-finish" data-task-id="${esc(task.id)}" data-status="Kept">Kept</button><button class="button small" data-action="return-task-finish" data-task-id="${esc(task.id)}" data-status="Dismissed">Dismiss</button><button class="button small" data-action="return-task-delete" data-task-id="${esc(task.id)}">Delete task</button></div></article>`).join("")}</div>`
+    : `<div class="empty-state">No open return reminders.</div>`}${completed.map((task) => `<div class="metric-row flag-card"><span>${esc(task.itemName)} · ${esc(task.status)}${task.keptReason ? ` — ${esc(task.keptReason)}` : ""}</span><small>${cad(fromCents(task.amountCents))}</small><button class="button small" data-action="return-task-delete" data-task-id="${esc(task.id)}">Delete task</button></div>`).join("")}`);
 }
 function classificationChangesMarkup() {
   const changes = state.classificationChanges || [];
@@ -405,6 +430,8 @@ function classificationChangesMarkup() {
 
 function loginMarkup() {
   app.innerHTML = `<main class="login-screen"><section class="login-art"><div class="brand"><span class="brand-mark">a.</span><div><div class="brand-name">accountant</div><div class="brand-subtitle">A clearer view of your money</div></div></div><div class="login-copy"><div class="eyebrow" style="color:#b4d7bf">Your household, in balance</div><h1>Money decisions feel better when you're in sync.</h1><p>A shared, private workspace to understand your cash flow, build wealth, and make the next decision with confidence.</p></div><div class="login-art-foot">Built for two. Grounded in your real numbers.</div></section><section class="login-form-wrap"><form class="login-form" id="loginForm"><span class="brand-mark">a.</span><h2>Welcome to your workspace</h2><p>Sign in as either household partner to get started.</p><div class="partner-choice"><button type="button" class="partner-option ${selectedPartner === "Partner A" ? "selected" : ""}" data-partner="Partner A"><strong>Partner A</strong><span>Personal view + household</span></button><button type="button" class="partner-option ${selectedPartner === "Partner B" ? "selected" : ""}" data-partner="Partner B"><strong>Partner B</strong><span>Personal view + household</span></button></div><div class="form-row"><label for="passcode">Workspace passcode</label><input class="input" type="password" id="passcode" inputmode="text" autocomplete="current-password" required></div><button class="button primary" type="submit">Open household workspace <span aria-hidden="true">→</span></button><div class="login-help">Enter the passcode supplied by the workspace owner.</div><div id="loginError" class="login-help" style="color:#bd4d46"></div></form></section></main>`;
+  app.querySelector(".partner-choice").insertAdjacentHTML("beforeend", `<button type="button" class="partner-option ${selectedPartner === "Accountant" ? "selected" : ""}" data-partner="Accountant"><strong>Accountant</strong><span>Read-only books + messages</span></button>`);
+  app.querySelector("#loginForm > p").textContent = "Choose Partner A, Partner B, or Accountant.";
   app.querySelectorAll("[data-partner]").forEach((button) => button.addEventListener("click", () => { selectedPartner = button.dataset.partner; loginMarkup(); }));
   app.querySelector("#loginForm").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -433,6 +460,7 @@ function sectionCard(title, subtitle, body, extra = "") {
 }
 function chartMarkup(value = metrics().netWorth) {
   const history = state.history;
+  if (!history.length) return `<div class="empty-state">No net worth history recorded yet.</div>`;
   const max = Math.max(...history.map((item) => item.netWorth), value) * 1.09;
   const min = Math.min(...history.map((item) => item.netWorth), value) * .91;
   const entries = [...history, { month: "Now", netWorth: value }];
@@ -573,21 +601,18 @@ function overviewScreen() {
   const liabilities = m.accounts.filter((account) => account.kind === "liability");
   const currentLiabilities = amount(liabilities.filter((account) => /credit card/i.test(account.accountType || "")));
   const longTermLiabilities = subtractMoney(m.debt, currentLiabilities);
-  const openReturns=(state.returnTasks||[]).filter((task)=>task.status==="open");
   const latestScore = latestCreditScore();
   const cardReminders = creditCardReminders(30);
-  const accountantMessage = state.accountantMessage || { date: householdDate(), text: "Your accountant's note will appear here." };
   return `${pageHeading(todayLabel, `Good evening, ${esc(signedInUser)}.`, "Here’s your household money at a glance.", `<button class="button" data-modal="import">Import statement</button>`)}
     <div class="grid stats-grid">
-      ${statCard("Net Worth", cad(m.netWorth), `<span class="trend">↗ 8.0%</span> over the last 6 months`, "↗", `${cad(m.assets)} − ${cad(m.debt)} = ${cad(m.netWorth)}`)}
+      ${statCard("Net Worth", cad(m.netWorth), state.history.length ? "Assets less liabilities" : "No history recorded yet", "↗", `${cad(m.assets)} − ${cad(m.debt)} = ${cad(m.netWorth)}`)}
       ${statCard("Liquid Assets", cad(m.liquid), "Available across chequing & savings", "◉", `${cad(m.liquid)} in cash accounts`)}
       ${statCard("Cash Flow", cad(cashFlowNet), `${cad(m.income)} income · ${cad(m.expenses)} spending`, "↔", `${cad(m.income)} − ${cad(m.expenses)} = ${cad(cashFlowNet)}`)}
-      ${statCard("Total Liabilities", cad(m.debt), "Credit card + car loan", "⌁", `${cad(currentLiabilities)} current + ${cad(longTermLiabilities)} long-term = ${cad(m.debt)}`)}
+      ${statCard("Total Liabilities", cad(m.debt), liabilities.length ? "Recorded household debts" : "No debts recorded yet", "⌁", `${cad(currentLiabilities)} current + ${cad(longTermLiabilities)} long-term = ${cad(m.debt)}`)}
     </div>
     <div class="grid content-grid"><section class="card chart-card"><div class="card-header"><div><h2>Net Worth History</h2><p>Household assets less liabilities · last 6 months</p></div><span class="pill green">Six-month view</span></div>${chartMarkup()}</section><section class="card breakdown-card"><div class="card-header"><div><h2>Assets Ownership</h2><p>One shared view, no double-counting</p></div><button class="button small" data-screen="balance">Details</button></div>${ownerBreakdown()}</section></div>
-    <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Monthly Plan</h2><p>Read-only summary · actuals are month-to-date and targets are full-month equivalents from expected pay (${budgetSplitLabel()}).</p></div><button class="button small" data-screen="budgeting">Open Budgeting</button></div>${budgetMarkup()}</section><section class="card section-card"><div class="section-title-row"><div><h2>Message from your accountant</h2><p class="muted" style="font-size:11px;margin:5px 0 0">A dated, read-only note from your external accountant.</p></div></div><div class="accountant-message"><small>${dateLabel(accountantMessage.date || householdDate())}</small><p>${esc(accountantMessage.text || "")}</p></div></section></div>
-    <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>What's Ahead</h2><p>Expected paydays and bills in the next 30 days are excluded from today's balances.</p></div><button class="button small" data-screen="budgeting">Open schedule</button></div>${scheduleList(4, 30)}${cardReminders.length?`<div class="metric-list">${cardReminders.map((item)=>`<div class="metric-row"><span>${esc(item.text)}</span><strong>${dateLabel(item.date)}</strong></div>`).join("")}</div>`:""}</section><section class="card section-card credit-score-summary"><div class="section-title-row"><div><h2>Credit Score</h2><p class="muted" style="font-size:11px;margin:5px 0 0">${latestScore.estimated ? "Estimate — not your official score" : `Latest recorded score · ${dateLabel(latestScore.date)}`}</p></div><button class="button small" data-screen="debts" data-credit-score="true">Details</button></div><div class="credit-score-value">${latestScore.score}<span>${latestScore.direction}</span></div></section></div>
-    ${openReturns.length?sectionCard("Open return reminders",`${openReturns.length} item(s) are awaiting a return decision.`,`<div class="metric-list">${openReturns.map((task)=>`<div class="metric-row"><span><strong>${esc(task.itemName)}</strong><small>${esc(task.merchant)}${task.returnBy?` · Return by ${dateLabel(task.returnBy)}`:""}${task.returnBy&&dayDiff(task.returnBy)<0?' · <span class="overdue">Overdue</span>':""}</small></span><strong>${cad(fromCents(task.amountCents))}</strong></div>`).join("")}</div>`) : ""}
+    <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Monthly Plan</h2><p>Read-only summary · actuals are month-to-date and targets are full-month equivalents from expected pay (${budgetSplitLabel()}).</p></div><button class="button small" data-screen="budgeting">Open Budgeting</button></div>${budgetMarkup()}</section>${accountantMessagesMarkup()}</div>
+    <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>What's Ahead</h2><p>Expected paydays and bills in the next 30 days are excluded from today's balances.</p></div><button class="button small" data-screen="budgeting">Open schedule</button></div>${scheduleList(4, 30)}${cardReminders.length?`<div class="metric-list">${cardReminders.map((item)=>`<div class="metric-row"><span>${esc(item.text)}</span><strong>${dateLabel(item.date)}</strong></div>`).join("")}</div>`:""}</section><section class="card section-card credit-score-summary"><div class="section-title-row"><div><h2>Credit Score</h2><p class="muted" style="font-size:11px;margin:5px 0 0">${latestScore.unavailable ? "No score or credit cards recorded" : latestScore.estimated ? "Estimate — not your official score" : `Latest recorded score · ${dateLabel(latestScore.date)}`}</p></div><button class="button small" data-screen="debts" data-credit-score="true">Details</button></div><div class="credit-score-value">${latestScore.score}<span>${latestScore.direction}</span></div></section></div>
     `;
 }
 function balanceScreen() {
@@ -609,10 +634,11 @@ function balanceScreen() {
     <div class="grid stats-grid">${statCard("Assets", cad(m.assets), "Cash + investment accounts", "◫", assetParts)}${statCard("Liquid Assets", cad(m.liquid), "Accessible cash balances", "◉", `${cad(amount(accounts.filter((a) => a.kind === "cash")))} across recorded cash accounts = ${cad(m.liquid)}`)}${statCard("Illiquid Assets", cad(Math.max(0, subtractMoney(m.assets, m.liquid))), "Investments & long-term holdings", "▤", `${cad(m.assets)} − ${cad(m.liquid)} = ${cad(Math.max(0, subtractMoney(m.assets, m.liquid)))}`)}${statCard("Net Worth", cad(m.netWorth), "Assets less all liabilities", "↗", `${cad(m.assets)} − ${cad(m.debt)} = ${cad(m.netWorth)}`)}</div>
     ${sectionCard("Ownership Breakdown", "Personal accounts and the shared household bucket. Joint balances are included once in Combined Household.", `<div class="table-wrap owner-table-wrap"><table class="owner-balance-table mobile-table"><thead><tr>${["Owner","Liquid assets","Investments","Total assets","Liabilities","Net worth"].map((label)=>`<th>${esc(label)}</th>`).join("")}</tr></thead><tbody>${rows}<tr class="household-total"><td data-label="Owner"><strong>Household total</strong></td><td data-label="Liquid assets" class="amount">${cad(amount(accounts.filter((a)=>a.kind==="cash")))}</td><td data-label="Investments" class="amount">${cad(amount(accounts.filter((a)=>a.kind==="investment")))}</td><td data-label="Total assets" class="amount">${cad(m.assets)}</td><td data-label="Liabilities" class="amount">${cad(m.debt)}</td><td data-label="Net worth" class="amount">${cad(m.netWorth)}</td></tr></tbody></table></div>`, `<label class="muted" style="font-size:10px">Shared money in one-person view <strong>${jointShare}%</strong></label><input id="jointShare" type="range" min="0" max="100" value="${jointShare}" style="width:95px;accent-color:#32865a">`)}
     <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Money Health</h2><p>Indicators based on tracked data, with plain explanations.</p></div></div><div class="ratio-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">${ratioCard("Savings Rate", pct(m.savingsRate, 1), "Actual income less expenses", `${cad(subtractMoney(m.income,m.expenses))} ÷ ${cad(m.income)} = ${pct(m.savingsRate,1)}`)}${ratioCard("Debt-to-Income Ratio", pct(m.dti, 1), "Scheduled debt payments ÷ gross", `${cad(m.monthlyDebtPayments)} ÷ ${cad(m.grossMonthly)} = ${pct(m.dti,1)}`)}${ratioCard("Liquidity Ratio / Emergency Runway", `${m.liquidRatio.toFixed(1)} mo`, "Target: 3–6 months", `${cad(m.liquid)} ÷ ${cad(m.essentials)} essential expenses = ${m.liquidRatio.toFixed(1)} months`)}${ratioCard("Debt-to-Asset Ratio", pct(m.debtAsset, 1), "Liabilities ÷ assets", `${cad(m.debt)} ÷ ${cad(m.assets)} = ${pct(m.debtAsset,1)}`)}</div></section></div>
-    ${sectionCard("Accounts", "Account management lives here. Cash accounts are classified liquid; investment holdings are classified illiquid in the account data. Closed accounts with balances remain included until their balances are updated.", accountTable(accounts))}`;
+    ${sectionCard("Accounts", "Account management lives here. Cash accounts are classified liquid; investment holdings are classified illiquid in the account data. Closed accounts with balances remain included until their balances are updated.", `${accountTable(accounts)}${signedInUser !== "Accountant" ? `<div class="modal-actions"><button class="button" data-action="accountant-passcode">Set Accountant passcode</button><button class="button" data-action="start-fresh">Start fresh</button></div>` : ""}`)}`;
 }
 function accountTable(accounts) {
   const labels = ["Account", "Institution", "Owner", "Type", "Balance", "Details", "Actions"];
+  if (!accounts.length) return `<div class="empty-state">No accounts have been added.</div>`;
   return `<div class="table-wrap"><table class="account-table mobile-table">${tableHeader(labels)}<tbody>${accounts.map((a) => {
     const monthlyInterest = fromCents(roundedDivision(toCents(a.shownBalance) * HouseholdMath.toBasisPoints(a.apr || "0.00"), 120000));
     const minimum = a.minimumPayment ?? a.monthlyPayment;
@@ -805,7 +831,7 @@ function babyStepsScreen(subpage = "expenses") {
       ${sectionCard("Tax receipts","Deductible records organized by year.",taxRows || `<div class="empty-state">No deductible receipts are tagged in this view.</div>`)}`;
   }
   return `${pageHeading("Itemized expense records","Expenses","One record is shared with the ledger and budget; categories and needs/wants marks apply per item.",`<button class="button" data-action="merchant-rules">Merchant rules</button><button class="button" data-action="receipt-manual">+ Add expense by hand</button>`)}
-    ${classificationReviewMarkup()}${flagsMarkup()}${returnTasksMarkup()}${stockMarkup()}${classificationChangesMarkup()}
+    ${classificationReviewMarkup()}${stockMarkup()}${classificationChangesMarkup()}
     ${sectionCard("Itemized expenses","Each line item keeps its category, needs/wants mark, and proof status.",`<div class="filter-row"><input class="input search-input" id="receiptSearch" placeholder="Search store or item…" value="${esc(receiptSearch)}"><button class="button small" data-action="receipt-manual">Add by hand</button><button class="button small" data-action="receipt-scan">Upload / take photo</button></div>${receiptMarkup}`)}`;
 }
 function expensesScreen() { return babyStepsScreen("expenses"); }
@@ -817,12 +843,15 @@ function investmentsScreen() {
   const contributionRows = contributions.slice().sort((a, b) => b.date.localeCompare(a.date)).map((transaction) =>
     `<tr><td>${dateLabel(transaction.date)}</td><td>${esc(state.accounts.find((account)=>account.id===transaction.targetAccountId)?.accountType || transaction.account || "Investment account")}</td><td>${esc(transaction.owner)}</td><td class="amount">${cad(transaction.shownAmount)}</td></tr>`
   ).join("");
+  const types = [["TFSA", "Tax-Free Savings (TFSA)"], ["RRSP", "Retirement Savings (RRSP)"], ["FHSA", "First Home Savings (FHSA)"], ["Non-Registered", "Non-Registered"]];
+  const placeholders = types.filter(([type]) => !state.accounts.some((account) => account.kind === "investment" && !account.closed && account.accountType === type));
   return `${pageHeading("Build long-term savings", "Investments", "Track contributions only. Investment performance and returns are not calculated or shown.", `<button class="button primary" data-action="contribution-add">+ Add contribution</button>`)}
     <div class="grid stats-grid">${statCard("Contributed", cad(totalContributed), "Recorded investment contributions in this view", "◉", `${cad(totalContributed)} in contribution ledger records`)}</div>
-    ${sectionCard("Investment accounts","Contribution totals come from ledger records; contribution room is shown only when recorded on the account.",`<div class="metric-list">${accounts.map((account)=>{
+    ${sectionCard("Investment setup","These placeholders are not accounts. Enter your own room figures; $0.00 is a starting value, not verified CRA room.", `<div class="metric-list">${placeholders.map(([type, label]) => `<div class="metric-row"><span><strong>${esc(label)}</strong><small>Setup placeholder · ${cad(0)} contributed</small></span><label>Room <input class="input investment-room" type="number" min="0" step="0.01" data-type="${esc(type)}" value="${fromCents(Number(state.investmentRooms?.[type] || 0)).toFixed(2)}"></label><button class="button small" data-action="investment-setup" data-type="${esc(type)}">Set up account</button></div>`).join("") || `<div class="empty-state">All investment types have been set up.</div>`}</div>${placeholders.length ? `<button class="button small primary" data-action="investment-rooms-save">Save room figures</button>` : ""}`)}
+    ${sectionCard("Investment accounts","Contribution totals come from ledger records; room values are entered by the owner.",`<div class="metric-list">${accounts.map((account)=>{
       const accountContributions=contributions.filter((transaction)=>transaction.targetAccountId===account.id);
       const contributed=sumMoney(accountContributions.map((transaction)=>transaction.shownAmount));
-      const room=account.contributionRoom==null?"Not recorded":cad(sharedAmount(account.contributionRoom,account.owner));
+      const room=cad(sharedAmount(account.contributionRoom || 0,account.owner));
       return `<div class="metric-row"><span><strong>${esc(account.accountType || account.name)}</strong><small>${esc(account.name)} · ${esc(account.owner)} · ${accountContributions.length} contribution(s)</small></span><span class="amount">${cad(contributed)} contributed · ${esc(room)} room remaining</span></div>`;
     }).join("") || `<div class="empty-state">Add investment accounts from Balance Sheet.</div>`}</div>`) }
     ${sectionCard("Contribution history","Each contribution is also a transfer in the Smart Ledger and counts toward Budgeting → Savings & Investments.",`<div class="table-wrap"><table class="mobile-table">${tableHeader(["Date","Account","Owner","Amount"])}<tbody>${contributionRows || `<tr><td colspan="4" class="empty-state">No investment contributions recorded.</td></tr>`}</tbody></table></div>`)}`;
@@ -905,7 +934,7 @@ function creditScoreScreen() {
   }).join("");
   const reminderRows = creditCardReminders(30);
   return `${pageHeading("Track what lenders may see", "Credit Score", "Record a score or review a clearly-labelled estimate. Estimates are not official credit scores.")}
-    <div class="grid stats-grid">${statCard("Latest score", String(current.score), `${current.estimated ? "Estimate — not your official score" : `Recorded ${dateLabel(current.date)}`} · ${current.direction}`, "◎", current.estimated ? `Estimate uses ${cad(fromCents(current.revolving))} revolving use, ${pct(current.utilization*100,1)} utilization, and ${current.onTimePayments} recorded on-time payment match(es); it is not an official score.` : `${current.score} recorded on ${dateLabel(current.date)}`)}</div>
+    <div class="grid stats-grid">${statCard("Latest score", String(current.score), current.unavailable ? "No score or credit cards recorded" : `${current.estimated ? "Estimate — not your official score" : `Recorded ${dateLabel(current.date)}`} · ${current.direction}`, "◎", current.unavailable ? "No score recorded." : current.estimated ? `Estimate uses ${cad(fromCents(current.revolving))} revolving use, ${pct(current.utilization*100,1)} utilization, and ${current.onTimePayments} recorded on-time payment match(es); it is not an official score.` : `${current.score} recorded on ${dateLabel(current.date)}`)}</div>
     ${sectionCard("Score history", "Add scores from a bank app, Borrowell, or another source. Estimates are kept distinct from manual records.", `<form id="creditScoreForm" class="classification-bulk"><input class="input" name="score" type="number" min="300" max="900" required placeholder="Score"><input class="input" name="date" type="date" value="${householdDate()}" required><input class="input" name="source" required maxlength="80" placeholder="Source (e.g. bank app)"><button class="button primary">Add score</button></form><div class="metric-list">${entries.map((entry)=>`<div class="metric-row"><span><strong>${entry.score}</strong><small>${dateLabel(entry.date)} · ${esc(entry.source)}</small></span><span class="pill">Recorded</span></div>`).join("") || `<div class="empty-state">No manual scores recorded yet. The estimate is not an official score.</div>`}</div>`)}
     ${sectionCard("Per-card utilization", "A lower reported balance can help keep utilization in check. The 30% marker is a general reference, not a guarantee of a particular score.", `<div class="metric-list">${utilizationRows || `<div class="empty-state">No credit cards in this view.</div>`}</div>`)}
     ${sectionCard("Payment reminders", "Minimum payments remain due on every card; extra snowball payments go only to the current target.", `<div class="metric-list">${reminderRows.map((item)=>`<div class="metric-row"><span>${esc(item.text)}</span><strong>${dateLabel(item.date)}</strong></div>`).join("") || `<div class="empty-state">Add statement and due dates to credit-card accounts on Balance Sheet.</div>`}</div>`)}`;
@@ -935,10 +964,46 @@ function pageMarkup() {
     : screen === "debts" ? [["overview", "Debt snowball"], ["credit-score", "Credit Score"]] : [];
   const selected = screen === "budgeting" ? budgetSubpage : debtSubpage;
   page.innerHTML = `${tabs.length ? `<nav class="page-tabs" aria-label="${screen === "budgeting" ? "Budgeting" : "Debts"} pages">${tabs.map(([id, label])=>`<button type="button" class="page-tab ${selected===id?"active":""}" data-subpage="${id}">${label}</button>`).join("")}</nav>` : ""}${content}`;
+  if (screen === "debts" && debtSubpage !== "credit-score") {
+    const debts = visibleAccounts((account) => account.kind === "liability").slice().sort((a,b) =>
+      debtSort === "highest-rate" ? HouseholdMath.toBasisPoints(b.apr || "0.00") - HouseholdMath.toBasisPoints(a.apr || "0.00") :
+      debtSort === "largest" ? toCents(b.shownBalance) - toCents(a.shownBalance) : toCents(a.shownBalance) - toCents(b.shownBalance));
+    page.querySelectorAll("article.card .account-head").forEach((head, index) => {
+      const debt = debts[index];
+      if (debt && /credit card/i.test(debt.accountType || "")) {
+        head.closest("article").querySelector(".metric-list").insertAdjacentHTML("afterbegin", `<div class="metric-row"><span>Statement date</span><strong>${debt.statementDate ? dateLabel(debt.statementDate) : "Not set"}</strong></div>`);
+      }
+    });
+  }
+  if (signedInUser === "Accountant") stripAccountantControls(page);
   bindPageEvents();
 }
 
+function stripAccountantControls(root) {
+  const allowed = new Set(["backdrop", "modal-close", "message-add", "message-edit", "message-delete-ask", "message-delete-confirm", "flag-status", "return-task-create", "return-task-finish", "return-task-edit", "return-task-delete"]);
+  root.querySelectorAll("[data-action]").forEach((element) => { if (!allowed.has(element.dataset.action)) element.remove(); });
+  root.querySelectorAll("button:disabled,[data-modal],[data-edit-account],[data-edit-transaction],[data-edit-schedule],[data-split],[data-confirm-receipt],#homeStockForm,#creditScoreForm").forEach((element) => element.remove());
+  root.querySelectorAll(".category-plan-weight,#snowballExtra,.investment-room").forEach((input) => {
+    const label = document.createElement("span");
+    label.textContent = input.value;
+    input.replaceWith(label);
+  });
+}
+
 function modalMarkup() {
+  if (modal === "start-fresh") {
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Start fresh?</h2><p>This permanently deletes all accounts, transactions, expenses, receipts and attached files, debts, contributions, schedules, notes, tasks, history, and plan figures. Your household name, default budget shares, and Accountant passcode are kept.</p><div class="modal-actions"><button class="button" data-action="modal-close">Cancel</button><button class="button primary" data-action="start-fresh-confirm">Delete all household data</button></div></section></div>`;
+  }
+  if (modal === "accountant-passcode") {
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Set Accountant passcode</h2><p>A partner sets this before the Accountant signs in. Setting a new passcode replaces the old one.</p><form id="accountantPasscodeForm"><label>New passcode <input class="input" type="password" name="passcode" minlength="8" maxlength="128" required autocomplete="new-password"></label><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save passcode</button></div></form></section></div>`;
+  }
+  if (modal?.type === "message-edit") {
+    const message = (state.accountantMessages || []).find((item) => item.id === modal.id);
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>${message ? "Edit" : "Add"} accountant message</h2><form id="accountantMessageForm"><label>Type <select class="select" name="kind"><option value="message" ${message?.kind !== "flag" ? "selected" : ""}>Message</option><option value="flag" ${message?.kind === "flag" ? "selected" : ""}>Flag</option></select></label><label>Record for a flag <select class="select" name="transactionId"><option value="">Choose a record</option>${state.transactions.map((transaction) => `<option value="${esc(transaction.id)}" ${message?.transactionId === transaction.id ? "selected" : ""}>${esc(transaction.merchant)} · ${dateLabel(transaction.date)} · ${cad(transaction.amount)}</option>`).join("")}</select></label><label>Title <input class="input" name="title" maxlength="120" required value="${esc(message?.title || "")}"></label><label>Message <textarea class="input" name="body" maxlength="2000" required>${esc(message?.body || "")}</textarea></label><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save message</button></div></form></section></div>`;
+  }
+  if (modal?.type === "message-delete") {
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Delete this message?</h2><div class="modal-actions"><button class="button" data-action="modal-close">Cancel</button><button class="button primary" data-action="message-delete-confirm">Delete message</button></div></section></div>`;
+  }
   if (modal?.type === "transaction-delete") {
     const transaction = state.transactions.find((item) => item.id === modal.id);
     if (!transaction) return "";
@@ -965,7 +1030,7 @@ function modalMarkup() {
   if (modal && modal.type === "account") {
     const account=state.accounts.find(item=>item.id===modal.id);
     const kinds=["Chequing","Savings","Emergency fund","TFSA","RRSP","FHSA","Non-Registered","Credit card","Line of credit","Car loan","Student loan","Mortgage","Personal loan"];
-    const type=account?.accountType||account?.bucket||"Chequing";
+    const type=account?.accountType||account?.bucket||modal.accountType||"Chequing";
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Household money</div><h2>${account?"Edit account or loan":"Add account or private loan"}</h2><p class="subtitle" style="margin-top:6px">Enter balances manually. Private loans can be named for the person you owe.</p></div><button class="modal-close" data-action="modal-close">×</button></div><form id="accountForm"><input type="hidden" name="id" value="${esc(account?.id||"")}"><div class="form-row"><label>Account or debt name</label><input class="input" name="name" required maxlength="80" placeholder="e.g. Loan from Alex" value="${esc(account?.name||"")}"></div><div class="grid two-col"><div class="form-row"><label>Type</label><select class="select" name="accountType">${kinds.map(item=>`<option ${item===type?"selected":""}>${item}</option>`).join("")}</select></div><div class="form-row"><label>Owner</label><select class="select" name="owner">${["Joint","Partner A","Partner B"].map(owner=>`<option ${owner===(account?.owner||"Joint")?"selected":""}>${owner}</option>`).join("")}</select></div></div><div class="form-row"><label>Bank or person owed (optional)</label><input class="input" name="institution" maxlength="80" placeholder="e.g. Alex" value="${esc(account?.institution||"")}"></div><div class="grid two-col"><div class="form-row"><label>Current balance (CAD)</label><input class="input" name="balance" type="number" min="0" step="0.01" required value="${Number(account?.balance||0)}"></div><div class="form-row"><label>Starting balance (for payoff progress)</label><input class="input" name="startingBalance" type="number" min="0" step="0.01" value="${Number(account?.startingBalance ?? account?.balance ?? 0)}"></div></div><div class="grid two-col">    <div class="form-row"><label>Interest rate (APR %)</label><input class="input" name="apr" type="text" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" value="${esc(String(account?.apr ?? "0.00"))}"></div><div class="form-row"><label>Minimum monthly payment <span id="minimumRequiredHint"></span></label><input class="input" id="minimumPaymentInput" name="minimumPayment" type="number" min="0" step="0.01" value="${account?.minimumPayment ?? account?.monthlyPayment ?? ""}"></div></div><div class="grid two-col"><div class="form-row"><label>Credit limit (if applicable)</label><input class="input" name="limit" type="number" min="0" step="0.01" value="${Number(account?.limit||0)}"></div><div class="form-row"><label>Next due date (optional)</label><input class="input" name="dueDate" type="date" value="${esc(account?.dueDate||"")}"></div></div><div class="grid two-col"><div class="form-row"><label>Credit card statement date</label><input class="input" name="statementDate" type="date" value="${esc(account?.statementDate||"")}"></div><div class="form-row"><label>Contribution room remaining (optional)</label><input class="input" name="contributionRoom" type="number" min="0" step="0.01" value="${account?.contributionRoom ?? ""}"></div></div><div class="form-row"><label>Adjusted cost base (investment)</label><input class="input" name="acb" type="number" min="0" step="0.01" value="${Number(account?.acb||0)}"></div><div class="notice">For debts, the starting balance helps show progress as you update today’s balance. Mortgage is listed but kept outside the non-mortgage snowball target.</div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save account</button></div></form></section></div>`;
   }
   if (modal === "contribution") {
@@ -1004,7 +1069,7 @@ function modalMarkup() {
     const removeActions = modal.confirmDelete
       ? `<div class="notice receipt-mismatch" role="alert">Remove this expense, its line items, and its saved proof? Account totals will be recalculated. This cannot be undone from this screen.</div><div class="modal-actions"><button type="button" class="button" data-action="receipt-delete-cancel">Keep expense</button><button type="button" class="button primary" data-action="receipt-delete" data-receipt-id="${esc(receipt.id)}">Yes, remove expense & proof</button></div>`
       : `<div class="modal-actions"><button type="button" class="button" data-action="receipt-delete-ask" data-receipt-id="${esc(receipt.id)}">Remove expense & proof</button><button type="button" class="button primary" data-action="modal-close">Done</button></div>`;
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal receipt-modal"><div class="modal-head"><div><div class="eyebrow">Saved expense proof</div><h2>${esc(receipt.merchant)}</h2><p class="subtitle">${dateLabel(receipt.date)} · ${esc(receipt.owner||"Household")}</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><ul class="receipt-item-list">${(receipt.items||[]).map((item)=>`<li><span>${esc(item.name)} · ${Number(item.quantity||1)} × ${cad(fromCents(Number(item.unitPriceCents??receiptItemCents(item))))} · ${esc(item.category||item.bucket||"Uncategorized")}</span><strong>${cad(fromCents(receiptItemCents(item)))}</strong></li>`).join("")}</ul>${agreementMarkup(receipt)}${receipt.hasAttachment?`<a class="button" href="/api/receipts/${encodeURIComponent(receipt.id)}/file" target="_blank" rel="noopener">Open original ${receipt.attachmentType==="application/pdf"?"PDF":"photo"}</a>`:""}${bankChoices}${removeActions}</section></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal receipt-modal"><div class="modal-head"><div><div class="eyebrow">Saved expense proof</div><h2>${esc(receipt.merchant)}</h2><p class="subtitle">${dateLabel(receipt.date)} · ${esc(receipt.owner||"Household")}</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><ul class="receipt-item-list">${(receipt.items||[]).map((item,index)=>`<li class="flag-card"><span>${esc(item.name)} · ${Number(item.quantity||1)} × ${cad(fromCents(Number(item.unitPriceCents??receiptItemCents(item))))} · ${esc(item.category||item.bucket||"Uncategorized")}</span><strong>${cad(fromCents(receiptItemCents(item)))}</strong><button type="button" class="button small" data-action="return-task-create" data-transaction-id="${esc(receipt.expenseTransactionId)}" data-item-index="${index}">Consider return</button></li>`).join("")}</ul>${agreementMarkup(receipt)}${receipt.hasAttachment?`<a class="button" href="/api/receipts/${encodeURIComponent(receipt.id)}/file" target="_blank" rel="noopener">Open original ${receipt.attachmentType==="application/pdf"?"PDF":"photo"}</a>`:""}${bankChoices}${removeActions}</section></div>`;
   }
   if (modal === "import") {
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Canadian bank statements</div><h2>Import a CSV statement</h2><p class="subtitle" style="margin-top:6px">RBC, TD, CIBC, BMO, Scotiabank, Tangerine, EQ Bank and standard CSV formats.</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><div class="form-row"><label for="csvOwner">Account owner</label><select class="select" id="csvOwner" style="width:100%"><option>Partner A</option><option>Partner B</option><option>Joint</option></select></div><div class="grid two-col"><div class="form-row"><label for="csvKind">Account type</label><select class="select" id="csvKind" style="width:100%"><option value="cash">Chequing / savings</option><option value="liability">Credit card</option></select></div><div class="form-row"><label for="csvAccount">Account name</label><input class="input" id="csvAccount" style="width:100%" value="Imported chequing"></div></div><div class="form-row"><label for="csvLast4">Last 4 digits (for duplicate protection)</label><input class="input" id="csvLast4" maxlength="4" value="0000" style="width:100%"></div><div class="drop-zone" id="dropZone"><strong>Drop your CSV statement here</strong>or <label class="button small" for="csvFile">choose a file</label><input type="file" id="csvFile" accept=".csv,text/csv" hidden><div id="fileName" style="margin-top:8px">Your statement is processed by this server.</div></div><div class="notice" style="margin-top:14px">After import, the next step lists saved receipts that match a new row on amount, date, and store. Nothing is linked until you press Confirm.</div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button type="button" class="button primary" id="importButton">Import transactions</button></div></section></div>`;
@@ -1107,6 +1172,11 @@ function render() {
   if (!signedInUser || !state) { loginMarkup(); return; }
   app.innerHTML = shellMarkup();
   pageMarkup();
+  if (signedInUser === "Accountant") {
+    app.querySelector(".sidebar [data-modal]")?.remove();
+    const dialog = app.querySelector(".modal-backdrop");
+    if (dialog) stripAccountantControls(dialog);
+  }
   bindGlobalEvents();
   if (modal) bindModalEvents();
 }
@@ -1143,6 +1213,16 @@ function bindPageEvents() {
     render();
   }));
   page.querySelectorAll("[data-action]").forEach((button)=>button.addEventListener("click",handleAction));
+  page.querySelector("#returnTaskForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    if (!data.get("item")) { showToast("Choose an expense item."); return; }
+    const item = JSON.parse(String(data.get("item")));
+    const response = await fetch("/api/return-tasks", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ ...item, returnBy:data.get("returnBy") || null }) });
+    const result = await response.json();
+    if (!response.ok) { showToast(result.error || "Could not create return task."); return; }
+    state = result.state; render(); showToast("Return task added.");
+  });
   page.querySelector("#homeStockForm")?.addEventListener("submit",async(event)=>{
     event.preventDefault();
     const data=new FormData(event.currentTarget);
@@ -1220,6 +1300,46 @@ function bindPageEvents() {
 }
 async function handleAction(event) {
   const action = event.currentTarget.dataset.action;
+  if (action === "start-fresh" || action === "accountant-passcode") {
+    modal = action; render(); return;
+  }
+  if (action === "start-fresh-confirm") {
+    const response = await fetch("/api/start-fresh", { method:"POST" });
+    const result = await response.json();
+    if (!response.ok) { showToast(result.error || "Could not clear household data."); return; }
+    state = result.state; modal = ""; render(); showToast("Household data deleted."); return;
+  }
+  if (action === "message-add" || action === "message-edit") {
+    modal = { type:"message-edit", id:event.currentTarget.dataset.messageId }; render(); return;
+  }
+  if (action === "message-delete-ask") {
+    modal = { type:"message-delete", id:event.currentTarget.dataset.messageId }; render(); return;
+  }
+  if (action === "message-delete-confirm") {
+    const response = await fetch(`/api/accountant-messages/${encodeURIComponent(modal.id)}`, { method:"DELETE" });
+    const result = await response.json();
+    if (!response.ok) { showToast(result.error || "Could not delete message."); return; }
+    state = result.state; modal = ""; render(); showToast("Message deleted."); return;
+  }
+  if (action === "flag-status") {
+    const response = await fetch("/api/accountant-flags", { method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ id:event.currentTarget.dataset.flagId, status:event.currentTarget.dataset.status }) });
+    const result = await response.json();
+    if (!response.ok) { showToast(result.error || "Could not update flag."); return; }
+    state = result.state; render(); showToast("Flag updated."); return;
+  }
+  if (action === "investment-setup") {
+    modal = { type:"account", accountType:event.currentTarget.dataset.type }; render(); return;
+  }
+  if (action === "investment-rooms-save") {
+    const rooms = { ...state.investmentRooms };
+    for (const input of app.querySelectorAll(".investment-room")) {
+      if (!input.value || !HouseholdMath.isNonNegativeDecimal(input.value, 2)) { showToast("Enter non-negative room amounts to the cent."); return; }
+      rooms[input.dataset.type] = toCents(input.value);
+    }
+    state.investmentRooms = rooms;
+    if (await persist()) { render(); showToast("Contribution room figures saved."); }
+    return;
+  }
   if (action === "learning") { learning=!learning;localStorage.setItem("accountant-learning",String(learning));render(); }
   if (action === "logout") { await fetch("/api/logout",{method:"POST"});signedInUser="";state=null;loginMarkup(); }
   if (action === "menu") app.querySelector("#sidebar").classList.toggle("open");
@@ -1474,6 +1594,17 @@ async function handleAction(event) {
     if(!response.ok){showToast(result.error||"Could not finish the return task.");return;}
     state=result.state;render();showToast(status==="Returned"?"Refund recorded and linked to the expense.":`Task marked ${status.toLowerCase()}.`);
   }
+  if (action === "return-task-edit" || action === "return-task-delete") {
+    const taskId = event.currentTarget.dataset.taskId;
+    const card = event.currentTarget.closest(".flag-card");
+    if (action === "return-task-delete" && !window.confirm("Delete this reminder? Any recorded refund will remain in the ledger.")) return;
+    const response = await fetch(`/api/return-tasks/${encodeURIComponent(taskId)}`, action === "return-task-delete"
+      ? { method:"DELETE" }
+      : { method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ returnBy:card.querySelector(".task-return-by").value || null }) });
+    const result = await response.json();
+    if (!response.ok) { showToast(result.error || "Could not update return task."); return; }
+    state = result.state; render(); showToast("Return task updated."); return;
+  }
   if (action === "tax-export") exportTaxCsv();
   if (action === "tax-add") {modal="receipt";render();bindModalEvents();}
   if (action === "balance-update") {modal="balance";render();bindModalEvents();}
@@ -1497,6 +1628,29 @@ function bindModalEvents() {
   app.querySelectorAll(".modal-backdrop[data-action], .modal [data-action]").forEach((button)=>button.addEventListener("click",handleAction));
   app.querySelectorAll(".modal [data-modal]").forEach((button)=>button.addEventListener("click",()=>{modal=button.dataset.modal;if(modal==="import")window.selectedCsv=null;render();bindModalEvents();}));
   const accountType=app.querySelector("#accountForm select[name='accountType']");
+  if (accountType && modal?.accountType && !modal.id) {
+    const roomInput = app.querySelector("#accountForm input[name='contributionRoom']");
+    roomInput.value = fromCents(Number(state.investmentRooms?.[modal.accountType] || 0)).toFixed(2);
+  }
+  app.querySelector("#accountantPasscodeForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const passcode = new FormData(event.currentTarget).get("passcode");
+    const response = await fetch("/api/accountant/passcode", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ passcode }) });
+    const result = await response.json();
+    if (!response.ok) { showToast(result.error || "Could not set passcode."); return; }
+    modal = ""; render(); showToast("Accountant passcode set.");
+  });
+  app.querySelector("#accountantMessageForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const id = modal.id;
+    const response = await fetch(id ? `/api/accountant-messages/${encodeURIComponent(id)}` : "/api/accountant-messages", {
+      method:id ? "PATCH" : "POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ title:data.get("title"), body:data.get("body"), kind:data.get("kind"), transactionId:data.get("transactionId") })
+    });
+    const result = await response.json();
+    if (!response.ok) { showToast(result.error || "Could not save message."); return; }
+    state = result.state; modal = ""; render(); showToast("Message saved.");
+  });
   const manualTransactionForm=app.querySelector("#transactionForm");
   if(manualTransactionForm && [...manualTransactionForm.elements.namedItem("type").options].some((option)=>option.value==="expense")){
     const markRow=document.createElement("div");
@@ -1981,6 +2135,7 @@ async function persist({classificationChangeReason, budgetCoverReason}={}) {
       creditScoreHistory:state.creditScoreHistory,
       categoryAllocations:state.categoryAllocations,
       categoryBudgetAdjustments:state.categoryBudgetAdjustments,
+      investmentRooms:state.investmentRooms,
       classificationChangeReason,
       budgetCoverReason,
       debtPlanExtraMonthly:state.debtPlanExtraMonthly

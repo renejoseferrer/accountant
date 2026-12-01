@@ -5,6 +5,7 @@ const crypto = require("node:crypto");
 const HouseholdMath = require("./public/household-math.js");
 const ReceiptValidation = require("./lib/receipt-validation.cjs");
 const Classification = require("./lib/classification.cjs");
+const Workspace = require("./lib/workspace.cjs");
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -45,7 +46,7 @@ function writeData(data) {
 
 function publicState(state) {
   return {
-    ...state,
+    ...Workspace.publicState(state),
     groceryReceipts: (state.groceryReceipts || []).map(ReceiptValidation.safeReceipt)
   };
 }
@@ -99,8 +100,7 @@ function normalizeMoneyState(state) {
   });
   (state.history || []).forEach((item) => addCents(item, "netWorth"));
   (state.budget || []).forEach((item) => { item.target = HouseholdMath.fixedDecimal(String(item.target), 2); });
-  state.accountantMessage ||= { date: "2026-11-25", text: "Welcome to your household workspace. Add a note from your accountant here when ready." };
-  state.creditScoreHistory ||= [{ id: "score-oct", score: 690, date: "2026-10-25", source: "bank app" }];
+  state.creditScoreHistory ||= [];
   addCents(state, "debtPlanExtraMonthly");
   Classification.classifyState(state);
   return state;
@@ -394,8 +394,11 @@ const server = http.createServer(async (req, res) => {
       if (process.env.NODE_ENV === "production" && !process.env.DEMO_PASSCODE) {
         return send(res, 503, { error: "The workspace owner needs to configure DEMO_PASSCODE on the server." });
       }
-      if (!["Partner A", "Partner B"].includes(partner) || passcode !== expectedPasscode) {
-        return send(res, 401, { error: "Choose a partner and enter the workspace passcode." });
+      const valid = partner === "Accountant"
+        ? Workspace.verifyAccountantPasscode(readData(), passcode)
+        : ["Partner A", "Partner B"].includes(partner) && passcode === expectedPasscode;
+      if (!valid) {
+        return send(res, 401, { error: "Choose a profile and enter its passcode." });
       }
       const token = crypto.randomBytes(32).toString("hex");
       sessions.set(token, partner);
@@ -410,6 +413,51 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith("/api/")) {
       const user = requireUser(req, res);
       if (!user) return;
+      if (user === "Accountant" && req.method !== "GET" &&
+          !url.pathname.startsWith("/api/accountant-messages") &&
+          !url.pathname.startsWith("/api/accountant-flags") &&
+          !url.pathname.startsWith("/api/return-tasks")) {
+        return send(res, 403, { error: "The Accountant profile cannot change household financial records or settings." });
+      }
+      if (req.method === "POST" && url.pathname === "/api/accountant/passcode") {
+        const input = await body(req);
+        const state = readData();
+        Workspace.setAccountantPasscode(state, input.passcode);
+        writeData(state);
+        return send(res, 200, { ok: true });
+      }
+      if (req.method === "POST" && url.pathname === "/api/start-fresh") {
+        const seed = JSON.parse(fs.readFileSync(SEED_FILE, "utf8"));
+        const state = Workspace.emptyState(seed, readData());
+        writeData(state);
+        return send(res, 200, { state: publicState(state) });
+      }
+      if (url.pathname === "/api/accountant-messages" && req.method === "POST") {
+        const input = await body(req);
+        const state = readData();
+        Workspace.saveMessage(state, input, user);
+        writeData(state);
+        return send(res, 201, { state: publicState(state) });
+      }
+      if (url.pathname.startsWith("/api/accountant-messages/") && ["PATCH", "DELETE"].includes(req.method)) {
+        const id = decodeURIComponent(url.pathname.slice("/api/accountant-messages/".length));
+        const state = readData();
+        if (req.method === "DELETE") Workspace.deleteMessage(state, id);
+        else Workspace.saveMessage(state, await body(req), user, id);
+        writeData(state);
+        return send(res, 200, { state: publicState(state) });
+      }
+      if (url.pathname === "/api/accountant-flags" && req.method === "PUT") {
+        const input = await body(req);
+        if (typeof input.id !== "string" || !input.id || input.id.length > 500 || !["open", "dealt with"].includes(input.status)) {
+          return send(res, 400, { error: "Choose a flag and a valid state." });
+        }
+        const state = readData();
+        state.accountantFlags ||= {};
+        state.accountantFlags[input.id] = { status: input.status, changedBy: user, changedAt: new Date().toISOString() };
+        writeData(state);
+        return send(res, 200, { state: publicState(state) });
+      }
       if (req.method === "GET" && url.pathname === "/api/state") {
         return send(res, 200, { state: publicState(readData()), user });
       }
@@ -605,20 +653,36 @@ const server = http.createServer(async (req, res) => {
         const task = (state.returnTasks || []).find((item) => item.id === id);
         if (!task) return send(res, 404, { error: "Return task not found." });
         try {
-          Classification.finishReturnTask(state, task, {
-            status: input.status,
-            reason: input.reason,
-            changedBy: user
+          if (input.status) Classification.finishReturnTask(state, task, {
+            status: input.status, reason: input.reason, changedBy: user
           });
+          else Workspace.editReturnTask(task, input.returnBy, user);
           writeData(state);
           return send(res, 200, { task, state: publicState(state) });
         } catch (error) {
           return send(res, error.status || 400, { error: error.message });
         }
       }
+      if (req.method === "DELETE" && url.pathname.startsWith("/api/return-tasks/")) {
+        const id = decodeURIComponent(url.pathname.slice("/api/return-tasks/".length));
+        const state = readData();
+        const task = (state.returnTasks || []).find((item) => item.id === id);
+        if (!task) return send(res, 404, { error: "Return task not found." });
+        state.returnTasks = state.returnTasks.filter((item) => item.id !== id);
+        writeData(state);
+        return send(res, 200, { state: publicState(state) });
+      }
       if (req.method === "PUT" && url.pathname === "/api/state") {
         const update = await body(req);
         const state = readData();
+        if (update.investmentRooms !== undefined) {
+          const rooms = update.investmentRooms;
+          if (!rooms || typeof rooms !== "object" || Object.entries(rooms).some(([type, cents]) =>
+            !["TFSA", "RRSP", "FHSA", "Non-Registered"].includes(type) || !Number.isSafeInteger(cents) || cents < 0)) {
+            return send(res, 400, { error: "Investment room amounts must be non-negative whole cents." });
+          }
+          state.investmentRooms = rooms;
+        }
         if (Array.isArray(update.budget)) {
           const targets = update.budget.map((item) => HouseholdMath.toCents(item.target));
           if (targets.some((value) => !Number.isSafeInteger(value) || value < 0 || value > 10000) || targets.reduce((a, b) => a + b, 0) !== 10000) {

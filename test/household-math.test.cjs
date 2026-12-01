@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const math = require("../public/household-math.js");
 
-const demo = JSON.parse(readFileSync(path.join(__dirname, "..", "data", "household.json"), "utf8"));
+const demo = JSON.parse(readFileSync(path.join(__dirname, "fixtures", "household.json"), "utf8"));
 
 test("fixed decimal rates and money survive legacy floating-point values", () => {
   assert.equal(math.fixedDecimal(19.989999771118164), "19.99");

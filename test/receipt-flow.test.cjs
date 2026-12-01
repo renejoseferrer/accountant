@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
-const { mkdtemp, rm } = require("node:fs/promises");
+const { copyFile, mkdtemp, rm } = require("node:fs/promises");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
@@ -17,6 +17,7 @@ const sampleItems = [
 
 test("receipt entry validates cents, preserves proof, splits categories, and confirms bank matches", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "accountant-receipt-test-"));
+  await copyFile(path.join(__dirname, "fixtures", "household.json"), path.join(directory, "household.json"));
   const socket = net.createServer();
   await new Promise((resolve) => socket.listen(0, "127.0.0.1", resolve));
   const port = socket.address().port;
@@ -188,6 +189,7 @@ test("receipt entry validates cents, preserves proof, splits categories, and con
 
 test("receipt removal, rejected suggestions, exact matches, and item categories stay exact", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "accountant-receipt-repair-"));
+  await copyFile(path.join(__dirname, "fixtures", "household.json"), path.join(directory, "household.json"));
   const socket = net.createServer();
   await new Promise((resolve) => socket.listen(0, "127.0.0.1", resolve));
   const port = socket.address().port;
