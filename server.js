@@ -431,25 +431,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === "POST" && url.pathname === "/api/receipts") {
         const input = ReceiptValidation.validateReceiptInput(await body(req));
         const state = readData();
-        input.items = input.items.map((item) => {
-          const suggestion = Classification.suggestClassification({
-            merchant: input.merchant,
-            itemName: item.name,
-            category: item.category,
-            merchantRules: state.merchantRules,
-            transactions: state.transactions,
-            receipts: state.groceryReceipts
-          });
-          const fastFood = suggestion.category === "Dining" && suggestion.classification === "Wants";
-          return {
-            ...item,
-            category: fastFood ? "Dining" : item.category || suggestion.category,
-            classification: fastFood ? "Wants" : item.classification || suggestion.classification,
-            classificationConfidence: suggestion.confidence,
-            classificationSource: suggestion.source,
-            classificationConfirmed: item.classificationConfirmed === true
-          };
-        });
+        input.items = Classification.prepareReceiptClassifications(state, input);
         const account = state.accounts.find((item) => item.id === input.accountId && item.owner === input.owner);
         if (!account || !["cash", "liability"].includes(account.kind)) {
           return send(res, 400, { error: "Choose an existing chequing, savings, or credit-card account." });
@@ -459,6 +441,7 @@ const server = http.createServer(async (req, res) => {
         }
         const id = crypto.randomUUID();
         const transactionId = crypto.randomUUID();
+        Classification.recordReceiptClassificationOverrides(state, input, transactionId, user);
         const categories = [...new Set(input.items.map((item) => item.category))];
         const transaction = {
           id: transactionId,
@@ -677,6 +660,17 @@ const server = http.createServer(async (req, res) => {
           if (!values || typeof values !== "object" || Object.values(values).some((value) => !Number.isSafeInteger(value)) ||
               Object.values(values).reduce((sum, value) => sum + value, 0) !== 0) {
             return send(res, 400, { error: "Budget adjustments must be whole cents and balance to zero." });
+          }
+          if (update.budgetCoverReason) {
+            for (const category of new Set([...Object.keys(state.categoryBudgetAdjustments || {}), ...Object.keys(values)])) {
+              const before = Number(state.categoryBudgetAdjustments?.[category] || 0);
+              const after = Number(values[category] || 0);
+              Classification.recordClassificationChange(state, {
+                target: `budget:${category}`, targetName: category, field: "planned adjustment",
+                before: `${before} cents`, after: `${after} cents`,
+                reason: String(update.budgetCoverReason), changedBy: user
+              });
+            }
           }
           state.categoryBudgetAdjustments = values;
         }

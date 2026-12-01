@@ -59,7 +59,8 @@ Expected paydays and bills remain separate from actual balances. The app include
 
 - The six main tabs are Overview, Balance Sheet, Smart Ledger, Budgeting, Debts, and Investments. Budgeting contains Budget, Expenses, and Receipts pages; Debts contains Debt Snowball and Credit Score.
 - Add received pay in Budgeting or Smart Ledger. Salary/paycheque entries are assigned to Needs, Wants, Debt Repayment, Savings, and Investments using the configured budget shares; allocations are stored as integer cents and displayed in the ledger.
-- Edit category allocations from Budgeting. Each group must total 100%; overages are highlighted, and a confirmed cover action moves planned cents between categories without increasing the total plan.
+- Edit category allocations from Budgeting. Each group must total 100%; covering an overage previews the source and resulting planned amounts, prefers the same share, and records the confirmed change without increasing the total plan.
+- When a receipt item is marked against a high-confidence needs/wants suggestion, confirm the exception before saving; the selected mark and the reason are recorded in Changes by your accountant.
 - Credit Score is a history and planning view, not a bureau connection. Its estimate is explicitly labeled unofficial; recorded scores can be entered manually.
 - Add investment contributions from Investments. Each is a neutral account-to-account transfer shown in Smart Ledger and Budgeting, not a household expense.
 - Close an account to exclude its balance from current totals while preserving linked history. Remove an account only when it has no linked records.

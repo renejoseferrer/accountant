@@ -55,6 +55,42 @@ test("receipt entry validates cents, preserves proof, splits categories, and con
     const account = initial.accounts.find((item) => item.id === "checking-a");
     assert.ok(account);
 
+    const overridePayload = {
+      merchant: "KFC",
+      date: "2026-11-18",
+      accountId: account.id,
+      owner: account.owner,
+      receiptTotalCents: 500,
+      items: [{ name: "Chicken meal", quantity: 1, unitPriceCents: 500, lineTotalCents: 500, category: "Dining", classification: "Essentials" }]
+    };
+    const unconfirmed = await request("/api/receipts", { method: "POST", body: JSON.stringify(overridePayload) });
+    assert.equal(unconfirmed.response.status, 400);
+    assert.match(unconfirmed.result.error, /Confirm the exception/);
+    const confirmedOverride = await request("/api/receipts", {
+      method: "POST",
+      body: JSON.stringify({ ...overridePayload, classificationOverrideConfirmed: true })
+    });
+    assert.equal(confirmedOverride.response.status, 201);
+    assert.equal(confirmedOverride.result.receipt.items[0].classification, "Essentials");
+    const withException = (await request("/api/state")).result.state;
+    assert.ok(withException.classificationChanges.some((change) =>
+      change.targetName === "Chicken meal" && change.from === "Wants" && change.to === "Essentials" &&
+      change.changedBy === "Partner A" && /confirmed/.test(change.reason)));
+    assert.equal((await request(`/api/receipts/${confirmedOverride.result.receipt.id}`, { method: "DELETE" })).response.status, 200);
+
+    const cover = await request("/api/state", {
+      method: "PUT",
+      body: JSON.stringify({
+        categoryBudgetAdjustments: { Housing: -123, Utilities: 123 },
+        budgetCoverReason: "Covered Utilities overage using remaining category funds."
+      })
+    });
+    assert.equal(cover.response.status, 200);
+    assert.equal(Object.values(cover.result.state.categoryBudgetAdjustments).reduce((sum, cents) => sum + cents, 0), 0);
+    assert.ok(cover.result.state.classificationChanges.some((change) =>
+      change.targetName === "Utilities" && change.from === "0 cents" && change.to === "123 cents" &&
+      change.changedBy === "Partner A" && /Covered Utilities/.test(change.reason)));
+
     const payload = {
       merchant: "Three Item Market",
       date: "2026-11-18",

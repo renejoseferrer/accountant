@@ -939,6 +939,15 @@ function pageMarkup() {
 }
 
 function modalMarkup() {
+  if (modal?.type === "transaction-delete") {
+    const transaction = state.transactions.find((item) => item.id === modal.id);
+    if (!transaction) return "";
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="deleteTransactionTitle"><div class="modal-head"><div><div class="eyebrow">Remove ledger entry</div><h2 id="deleteTransactionTitle">Remove ${esc(transaction.merchant)}?</h2></div><button type="button" class="modal-close" data-action="modal-close" aria-label="Close">×</button></div><p>This removes the ${cad(transaction.amount)} entry and reverses its recorded account balance changes. Any pay allocation attached to the entry will also be removed.</p><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button type="button" class="button primary" data-action="transaction-delete-confirm">Remove entry</button></div></section></div>`;
+  }
+  if (modal?.type === "budget-cover") {
+    const target = modal.target;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="coverTitle"><div class="modal-head"><div><div class="eyebrow">Rebalance category plan</div><h2 id="coverTitle">Cover ${esc(target.id)} overage?</h2></div><button type="button" class="modal-close" data-action="modal-close" aria-label="Close">×</button></div><p>Move ${cad(fromCents(modal.deficit))} from categories with money remaining. The plan total remains ${cad(fromCents(modal.incomeCents))}.</p><div class="metric-list">${modal.donors.map(({ row, cents }) => `<div class="metric-row"><span>${esc(row.id)} · move ${cad(fromCents(cents))}</span><strong>Planned ${cad(fromCents(row.plannedCents))} → ${cad(fromCents(row.plannedCents - cents))}</strong></div>`).join("")}<div class="metric-row"><span>${esc(target.id)}</span><strong>Planned ${cad(fromCents(target.plannedCents))} → ${cad(fromCents(target.plannedCents + modal.deficit))}</strong></div></div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button type="button" class="button primary" data-action="budget-cover-confirm">Confirm rebalancing</button></div></section></div>`;
+  }
   if (modal && modal.type === "split") {
     const transaction = state.transactions.find((t) => t.id === modal.splitId);
     if (!transaction) return "";
@@ -1294,24 +1303,34 @@ async function handleAction(event) {
     showToast("Imported row removed. Nothing else was deleted.");
     return;
   }
-  if (action === "transaction-delete") {
-    const transaction=state.transactions.find((item)=>item.id===event.currentTarget.dataset.transactionId);
+  if (action === "transaction-delete" || action === "transaction-delete-confirm") {
+    const transactionId = action === "transaction-delete" ? event.currentTarget.dataset.transactionId : modal?.id;
+    const transaction=state.transactions.find((item)=>item.id===transactionId);
+    if (!transaction) { showToast("That transaction could not be found."); return; }
+    if (action === "transaction-delete") {
+      if (!transaction.manual || (transaction.type !== "income" &&
+          !(transaction.type === "transfer" && transaction.category === "Investment contribution"))) {
+        showToast("Only manually entered income or investment contributions can be removed here.");
+        return;
+      }
+      modal = { type: "transaction-delete", id: transaction.id };
+      render();
+      return;
+    }
     if(transaction?.type==="transfer"&&transaction.category==="Investment contribution"&&transaction.manual){
-      if(!window.confirm(`Remove this ${cad(transaction.amount)} investment contribution and reverse both account balances?`))return;
       const response=await fetch(`/api/transactions/${encodeURIComponent(transaction.id)}`,{method:"DELETE"});
       const result=await response.json();
       if(!response.ok){showToast(result.error||"Could not remove this investment contribution.");return;}
       state=result.state||await loadState();
-      render();showToast("Investment contribution removed and both account balances reversed.");
+      modal="";render();showToast("Investment contribution removed and both account balances reversed.");
       return;
     }
     if(!transaction||transaction.type!=="income"||!transaction.manual){showToast("Only manually entered income or investment contributions can be removed here.");return;}
     const account=state.accounts.find((item)=>item.name===transaction.account&&item.owner===transaction.owner);
     if(!account||toCents(account.balance)<amountCents(transaction,"amount")){showToast("The income's source account no longer has the full recorded deposit to reverse.");return;}
-    if(!window.confirm(`Remove ${transaction.merchant} and reverse its account balance?`))return;
     account.balance=fromCents(toCents(account.balance)-amountCents(transaction,"amount"));
     state.transactions=state.transactions.filter((item)=>item.id!==transaction.id);
-    if(await persist()){render();showToast("Income record removed and its exact balance change reversed.");}
+    if(await persist()){modal="";render();showToast("Income record removed and its exact balance change reversed.");}
     return;
   }
   if (action === "save-snowball") {
@@ -1341,30 +1360,31 @@ async function handleAction(event) {
     const target = model.rows.find((row)=>row.id===event.currentTarget.dataset.categoryId);
     if (!target || target.remainingCents >= 0) { showToast("That category has no overage to cover."); return; }
     let needed = -target.remainingCents;
-    const donors = model.rows.filter((row)=>row.id!==target.id&&row.remainingCents>0).sort((a,b)=>b.remainingCents-a.remainingCents);
+    const donors = model.rows.filter((row)=>row.id!==target.id&&row.remainingCents>0).sort((a,b)=>
+      Number(b.share===target.share)-Number(a.share===target.share) || b.remainingCents-a.remainingCents);
     const available = donors.reduce((sum,row)=>sum+row.remainingCents,0);
     if (available < needed) { showToast(`There is only ${cad(fromCents(available))} remaining across other categories; the overage cannot be covered without exceeding income.`); return; }
-    const parts = [];
     const movedEntries = [];
     for (const donor of donors) {
       if (!needed) break;
       const moved = Math.min(needed,donor.remainingCents);
-      parts.push(`${cad(fromCents(moved))} from ${donor.id}`);
-      movedEntries.push({ id:donor.id, cents:moved });
-      state.categoryBudgetAdjustments ||= {};
-      state.categoryBudgetAdjustments[donor.id] = Number(state.categoryBudgetAdjustments[donor.id]||0)-moved;
-      state.categoryBudgetAdjustments[target.id] = Number(state.categoryBudgetAdjustments[target.id]||0)+moved;
+      movedEntries.push({ row: donor, cents: moved });
       needed -= moved;
     }
-    const deficit = -target.remainingCents;
-    if (!window.confirm(`Move ${cad(fromCents(deficit))} to ${target.id} from ${parts.join(", ")}? The total plan will remain equal to income received.`)) {
-      for (const moved of movedEntries) {
-        state.categoryBudgetAdjustments[moved.id] += moved.cents;
-        state.categoryBudgetAdjustments[target.id] -= moved.cents;
-      }
-      return;
+    modal = { type: "budget-cover", target, donors: movedEntries, deficit: -target.remainingCents, incomeCents: model.incomeCents };
+    render();
+    return;
+  }
+  if (action === "budget-cover-confirm") {
+    if (modal?.type !== "budget-cover") return;
+    const plan = modal;
+    state.categoryBudgetAdjustments ||= {};
+    for (const moved of plan.donors) {
+      state.categoryBudgetAdjustments[moved.row.id] = Number(state.categoryBudgetAdjustments[moved.row.id] || 0) - moved.cents;
+      state.categoryBudgetAdjustments[plan.target.id] = Number(state.categoryBudgetAdjustments[plan.target.id] || 0) + moved.cents;
     }
-    if (await persist()) { render(); showToast("Budget plan rebalanced with your confirmation."); }
+    const reason = `Covered ${plan.target.id} overage using remaining category funds.`;
+    if (await persist({ budgetCoverReason: reason })) { modal = ""; render(); showToast("Budget plan rebalanced with your confirmation."); }
     return;
   }
   if (action === "clear-demo") await clearDemoRecords();
@@ -1557,22 +1577,42 @@ function bindModalEvents() {
   app.querySelector("#receiptImage")?.addEventListener("change",scanReceiptImage);
   app.querySelector("#receiptSearch")?.addEventListener("input",(event)=>{receiptSearch=event.target.value;});
   app.querySelector("#receiptForm")?.addEventListener("submit",async(event)=>{event.preventDefault();await saveReceipt();});
+  const receiptForm = app.querySelector("#receiptForm");
+  if (receiptForm) {
+    const warning = document.createElement("div");
+    warning.id = "receiptOverrideWarning";
+    warning.className = "notice receipt-mismatch";
+    warning.hidden = true;
+    warning.innerHTML = `<p></p><label><input type="checkbox" id="receiptOverrideConfirmed"> Save these marks anyway</label>`;
+    app.querySelector("#receiptValidation").insertAdjacentElement("afterend", warning);
+    app.querySelectorAll(".receipt-item-row").forEach((row, index) => {
+      if (receiptDraft?.items?.[index]?.classificationExplicit) row.dataset.classificationExplicit = "true";
+      row.querySelector(".receipt-item-classification").addEventListener("change", () => {
+        row.dataset.classificationExplicit = "true";
+        refreshReceiptOverrideWarning();
+      });
+      row.querySelector(".receipt-item-category").addEventListener("change", refreshReceiptOverrideWarning);
+    });
+    refreshReceiptOverrideWarning();
+  }
   app.querySelectorAll(".receipt-item-name").forEach((input)=>input.addEventListener("input",()=>{
     const row=input.closest(".receipt-item-row");
     const suggestion=suggestMark(app.querySelector("#receiptMerchant")?.value,input.value,row?.querySelector(".receipt-item-category")?.value);
     if(!row)return;
     row.querySelector(".classification-suggestion").textContent=`Suggestion: ${suggestion.classification||"Unclassified"} / ${categoryLabel(suggestion.category)} · ${suggestion.source} · ${suggestion.confidence}; confirm before saving`;
-    if(suggestion.classification)row.querySelector(".receipt-item-classification").value=suggestion.classification;
+    if(suggestion.classification && row.dataset.classificationExplicit !== "true")row.querySelector(".receipt-item-classification").value=suggestion.classification;
     if(suggestion.category)row.querySelector(".receipt-item-category").value=suggestion.category;
+    refreshReceiptOverrideWarning();
   }));
   app.querySelector("#receiptMerchant")?.addEventListener("input",()=>{
     app.querySelectorAll(".receipt-item-name").forEach((input)=>{
       const row=input.closest(".receipt-item-row");
       const suggestion=suggestMark(app.querySelector("#receiptMerchant").value,input.value,row.querySelector(".receipt-item-category").value);
       row.querySelector(".classification-suggestion").textContent=`Suggestion: ${suggestion.classification||"Unclassified"} / ${categoryLabel(suggestion.category)} · ${suggestion.source} · ${suggestion.confidence}; confirm before saving`;
-      if(suggestion.classification)row.querySelector(".receipt-item-classification").value=suggestion.classification;
+      if(suggestion.classification && row.dataset.classificationExplicit !== "true")row.querySelector(".receipt-item-classification").value=suggestion.classification;
       row.querySelector(".receipt-item-category").value=suggestion.category;
     });
+    refreshReceiptOverrideWarning();
   });
   app.querySelectorAll("#receiptTotal,.receipt-item-quantity,.receipt-item-price").forEach((input)=>
     input.addEventListener("input",()=>{if(input.id==="receiptTotal")receiptTotalTouched=true;refreshReceiptTotals();}));
@@ -1593,6 +1633,7 @@ function readReceiptDraft() {
       lineTotalCents:Number.isSafeInteger(quantity)&&quantity>0?quantity*unitPriceCents:0,
       category:row.querySelector(".receipt-item-category").value,
       classification:row.querySelector(".receipt-item-classification").value,
+      classificationExplicit:row.dataset.classificationExplicit === "true",
       classificationConfirmed:false
     };
   });
@@ -1603,6 +1644,21 @@ function readReceiptDraft() {
     receiptTotalCents:toCents(app.querySelector("#receiptTotal")?.value||0),
     items
   };
+}
+function refreshReceiptOverrideWarning() {
+  const warning = app.querySelector("#receiptOverrideWarning");
+  if (!warning) return;
+  const overrides = [...app.querySelectorAll(".receipt-item-row")].map((row) => {
+    const name = row.querySelector(".receipt-item-name").value.trim();
+    const mark = row.querySelector(".receipt-item-classification").value;
+    const suggestion = suggestMark(app.querySelector("#receiptMerchant").value, name, row.querySelector(".receipt-item-category").value);
+    return name && suggestion.confidence === "high" && suggestion.classification && mark !== suggestion.classification
+      ? `${name}: suggested ${suggestion.classification}, marked ${mark}` : "";
+  }).filter(Boolean);
+  warning.hidden = overrides.length === 0;
+  warning.querySelector("p").textContent = overrides.length
+    ? `This differs from a strong suggestion: ${overrides.join("; ")}. These marks determine which part of the budget counts the expense. Save anyway?` : "";
+  warning.querySelector("input").checked = false;
 }
 function refreshReceiptTotals() {
   const items=[...app.querySelectorAll(".receipt-item-row")].map((row)=>{
@@ -1719,6 +1775,11 @@ async function saveReceipt() {
   }
   const account=state.accounts.find((item)=>item.id===receipt.accountId);
   if(!account){showToast("The selected payment account is no longer available.");return;}
+  const overrideWarning = app.querySelector("#receiptOverrideWarning");
+  if (overrideWarning && !overrideWarning.hidden && !app.querySelector("#receiptOverrideConfirmed").checked) {
+    showToast("Confirm the classification exception before saving.");
+    return;
+  }
   const payload={
     merchant:receipt.merchant.trim(),
     date:receipt.date,
@@ -1726,6 +1787,7 @@ async function saveReceipt() {
     owner:account.owner,
     receiptTotalCents:receipt.receiptTotalCents,
     items:receipt.items,
+    classificationOverrideConfirmed: Boolean(overrideWarning && !overrideWarning.hidden && app.querySelector("#receiptOverrideConfirmed").checked),
     ...(receiptAttachmentDraft?{attachment:{
       name:receiptAttachmentDraft.name,
       type:receiptAttachmentDraft.type,
@@ -1905,7 +1967,7 @@ async function saveSplit() {
   }
   modal="";render();showToast("Transaction split saved. Category totals remain tied to the original purchase.");
 }
-async function persist({classificationChangeReason}={}) {
+async function persist({classificationChangeReason, budgetCoverReason}={}) {
   try {
     const response=await fetch("/api/state",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
       budget:state.budget,
@@ -1920,6 +1982,7 @@ async function persist({classificationChangeReason}={}) {
       categoryAllocations:state.categoryAllocations,
       categoryBudgetAdjustments:state.categoryBudgetAdjustments,
       classificationChangeReason,
+      budgetCoverReason,
       debtPlanExtraMonthly:state.debtPlanExtraMonthly
     })});
     const result=await response.json();
