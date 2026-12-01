@@ -63,12 +63,13 @@ Expected paydays and bills remain separate from actual balances. The app include
 - When a receipt item is marked against a high-confidence needs/wants suggestion, confirm the exception before saving; the selected mark and the reason are recorded in Changes by your accountant.
 - Credit Score is a history and planning view, not a bureau connection. Its estimate is explicitly labeled unofficial; recorded scores can be entered manually.
 - Add investment contributions from Investments. Each is a neutral account-to-account transfer shown in Smart Ledger and Budgeting, not a household expense.
-- Close an account to exclude its balance from current totals while preserving linked history. Remove an account only when it has no linked records.
-- A signed-in partner sets the Accountant's separate passcode from Balance Sheet → Accounts. The Accountant has full household access, but only a partner can set or replace that passcode. Changes are attributed to the signed-in profile in Changes by your accountant.
+- Close an account to exclude its balance from current totals while preserving linked history. Removing an account removes its balance but keeps linked records as history; those records can no longer adjust the removed account.
+- A signed-in partner sets the Accountant's separate passcode from Balance Sheet → Accounts; it must differ from the workspace passcode. The Accountant has full household access, but only a partner can set or replace that passcode. Changes are attributed to the signed-in profile in Changes by your accountant.
 - Overview → Accountant Messages contains household notes, flags, and return reminders. A returned task creates a linked refund; a kept task requires a reason.
 - Investments shows four non-account setup placeholders until each type is set up. Enter and save room figures on that page; the initial zero is not a verified CRA value.
 - Balance Sheet → Accounts → Start fresh asks for confirmation and then the workspace passcode before permanently removing household data, including receipt proof. It retains the household name, default budget shares, and Accountant passcode.
 - The empty-workspace release performs a one-time reset of an existing Neon household on its first household-data access. The reset marker is persisted with the state, so later visits and Start fresh do not trigger another release reset. It retains the household name and Accountant passcode. Deployments sharing the same Neon database share this reset.
+- This release also removes the leftover account named `CHECK3 Test Account` once on the next household-data access, without removing other accounts or linked records.
 
 ## Debt plan, manual entries, and grocery receipts
 

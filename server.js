@@ -402,7 +402,7 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         return send(res, 503, { error: "The workspace owner needs to configure DEMO_PASSCODE on the server." });
       }
       const valid = partner === "Accountant"
-        ? Workspace.verifyAccountantPasscode(readData(), passcode)
+        ? passcode !== expectedPasscode && Workspace.verifyAccountantPasscode(readData(), passcode)
         : ["Partner A", "Partner B"].includes(partner) && passcode === expectedPasscode;
       if (!valid) {
         return send(res, 401, { error: "Choose a profile and enter its passcode." });
@@ -424,10 +424,24 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
       if (req.method === "POST" && url.pathname === "/api/accountant/passcode") {
         if (user === "Accountant") return send(res, 403, { error: "A signed-in partner must set the Accountant passcode." });
         const input = await body(req);
+        if (process.env.NODE_ENV === "production" && !process.env.DEMO_PASSCODE) {
+          return send(res, 503, { error: "The workspace owner needs to configure DEMO_PASSCODE on the server." });
+        }
+        if (input.passcode === (process.env.DEMO_PASSCODE || "1234")) {
+          return send(res, 400, { error: "The Accountant passcode must be different from the workspace passcode." });
+        }
         const state = readData();
         Workspace.setAccountantPasscode(state, input.passcode);
         writeData(state);
         return send(res, 200, { ok: true });
+      }
+      if (req.method === "DELETE" && url.pathname.startsWith("/api/accounts/")) {
+        const id = decodeURIComponent(url.pathname.slice("/api/accounts/".length));
+        const state = readData();
+        if (!state.accounts.some((account) => account.id === id)) return send(res, 404, { error: "Account not found." });
+        state.accounts = state.accounts.filter((account) => account.id !== id);
+        writeData(state);
+        return send(res, 200, { state: publicState(state) });
       }
       if (req.method === "POST" && url.pathname === "/api/start-fresh") {
         const { passcode } = await body(req);

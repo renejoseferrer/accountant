@@ -436,11 +436,15 @@ function loginMarkup() {
   app.querySelector("#loginForm > p").textContent = "Choose Partner A, Partner B, or Accountant.";
   if (selectedPartner === "Accountant") {
     app.querySelector("label[for='passcode']").textContent = "Accountant passcode";
-    app.querySelector(".login-help").textContent = accountantStatusError || (accountantPasscodeStatus === null
+    const help = app.querySelector(".login-help");
+    help.textContent = accountantStatusError || (accountantPasscodeStatus === null
       ? "Checking whether an Accountant passcode has been set..."
       : accountantPasscodeStatus
         ? "Enter the Accountant passcode set by a partner."
-        : "No Accountant passcode is set. A signed-in partner must set it under Balance Sheet → Accounts first.");
+        : "No Accountant passcode has been set yet. A signed-in partner must set it first under Balance Sheet → Accounts.");
+    help.setAttribute("role", "status");
+    if (accountantPasscodeStatus === false || accountantStatusError) help.className = "notice";
+    app.querySelector("#passcode").closest(".form-row").insertAdjacentElement("afterend", help);
     app.querySelector("#loginForm button[type='submit']").disabled = accountantPasscodeStatus !== true;
   }
   app.querySelectorAll("[data-partner]").forEach((button) => button.addEventListener("click", async () => {
@@ -1021,6 +1025,11 @@ function modalMarkup() {
   if (modal?.type === "message-delete") {
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Delete this message?</h2><div class="modal-actions"><button class="button" data-action="modal-close">Cancel</button><button class="button primary" data-action="message-delete-confirm">Delete message</button></div></section></div>`;
   }
+  if (modal?.type === "account-remove") {
+    const account = state.accounts.find((item) => item.id === modal.id);
+    if (!account) return "";
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="removeAccountTitle"><div class="modal-head"><div><div class="eyebrow">Remove account</div><h2 id="removeAccountTitle">Remove ${esc(account.name)}?</h2></div><button type="button" class="modal-close" data-action="modal-close" aria-label="Close">×</button></div><p>This permanently removes the account and its ${cad(account.balance)} balance from the Balance Sheet. Linked ledger entries, contributions, and receipts remain as history; their original account will no longer be available for balance adjustments. This cannot be undone.</p><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button type="button" class="button primary" data-action="account-remove-confirm">Remove account</button></div></section></div>`;
+  }
   if (modal?.type === "transaction-delete") {
     const transaction = state.transactions.find((item) => item.id === modal.id);
     if (!transaction) return "";
@@ -1517,8 +1526,8 @@ async function handleAction(event) {
     return;
   }
   if (action === "clear-demo") await clearDemoRecords();
-  if (action === "account-close" || action === "account-remove") {
-    const accountId = event.currentTarget.dataset.accountId;
+  if (action === "account-close" || action === "account-remove" || action === "account-remove-confirm") {
+    const accountId = action === "account-remove-confirm" ? modal?.id : event.currentTarget.dataset.accountId;
     const account = state.accounts.find((item) => item.id === accountId);
     if (!account) { showToast("That account could not be found."); return; }
     if (action === "account-close") {
@@ -1526,13 +1535,19 @@ async function handleAction(event) {
       if (await persist()) { render(); showToast(account.closed ? "Account closed and excluded from current totals." : "Account reopened."); }
       return;
     }
-    const referenced = state.transactions.some((transaction) =>
-      transaction.account === account.name && transaction.owner === account.owner || transaction.debtAccountId === account.id
-    ) || (state.groceryReceipts || []).some((receipt) => receipt.accountId === account.id);
-    if (referenced) { showToast("This account has linked history. Close it to exclude it from current balances; historical records are preserved."); return; }
-    if (!window.confirm(`Permanently remove ${account.name}?`)) return;
-    state.accounts = state.accounts.filter((item) => item.id !== accountId);
-    if (await persist()) { render(); showToast("Account removed."); }
+    if (action === "account-remove") {
+      modal = { type: "account-remove", id: account.id };
+      render();
+      return;
+    }
+    try {
+      const response = await fetch(`/api/accounts/${encodeURIComponent(accountId)}`, { method:"DELETE" });
+      const result = await response.json();
+      if (!response.ok) { showToast(result.error || "Could not remove the account."); return; }
+      state = result.state; modal = ""; render(); showToast("Account removed. Linked records were kept.");
+    } catch (error) {
+      showToast(error.message || "Could not remove the account.");
+    }
     return;
   }
   if (action === "schedule-delete") {
