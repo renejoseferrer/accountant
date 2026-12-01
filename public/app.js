@@ -77,6 +77,8 @@ let categoryFilter = "All categories";
 let ledgerFilters = { kind:"All kinds", merchant:"All merchants", owner:"All owners", account:"All accounts" };
 let modal = "";
 let selectedPartner = "Partner A";
+let accountantPasscodeStatus = null;
+let accountantStatusError = "";
 let debtSort = "snowball";
 let receiptDraft = null;
 let receiptAttachmentDraft = null;
@@ -430,9 +432,33 @@ function classificationChangesMarkup() {
 
 function loginMarkup() {
   app.innerHTML = `<main class="login-screen"><section class="login-art"><div class="brand"><span class="brand-mark">a.</span><div><div class="brand-name">accountant</div><div class="brand-subtitle">A clearer view of your money</div></div></div><div class="login-copy"><div class="eyebrow" style="color:#b4d7bf">Your household, in balance</div><h1>Money decisions feel better when you're in sync.</h1><p>A shared, private workspace to understand your cash flow, build wealth, and make the next decision with confidence.</p></div><div class="login-art-foot">Built for two. Grounded in your real numbers.</div></section><section class="login-form-wrap"><form class="login-form" id="loginForm"><span class="brand-mark">a.</span><h2>Welcome to your workspace</h2><p>Sign in as either household partner to get started.</p><div class="partner-choice"><button type="button" class="partner-option ${selectedPartner === "Partner A" ? "selected" : ""}" data-partner="Partner A"><strong>Partner A</strong><span>Personal view + household</span></button><button type="button" class="partner-option ${selectedPartner === "Partner B" ? "selected" : ""}" data-partner="Partner B"><strong>Partner B</strong><span>Personal view + household</span></button></div><div class="form-row"><label for="passcode">Workspace passcode</label><input class="input" type="password" id="passcode" inputmode="text" autocomplete="current-password" required></div><button class="button primary" type="submit">Open household workspace <span aria-hidden="true">→</span></button><div class="login-help">Enter the passcode supplied by the workspace owner.</div><div id="loginError" class="login-help" style="color:#bd4d46"></div></form></section></main>`;
-  app.querySelector(".partner-choice").insertAdjacentHTML("beforeend", `<button type="button" class="partner-option ${selectedPartner === "Accountant" ? "selected" : ""}" data-partner="Accountant"><strong>Accountant</strong><span>Read-only books + messages</span></button>`);
+  app.querySelector(".partner-choice").insertAdjacentHTML("beforeend", `<button type="button" class="partner-option ${selectedPartner === "Accountant" ? "selected" : ""}" data-partner="Accountant"><strong>Accountant</strong><span>Full household access</span></button>`);
   app.querySelector("#loginForm > p").textContent = "Choose Partner A, Partner B, or Accountant.";
-  app.querySelectorAll("[data-partner]").forEach((button) => button.addEventListener("click", () => { selectedPartner = button.dataset.partner; loginMarkup(); }));
+  if (selectedPartner === "Accountant") {
+    app.querySelector("label[for='passcode']").textContent = "Accountant passcode";
+    app.querySelector(".login-help").textContent = accountantStatusError || (accountantPasscodeStatus === null
+      ? "Checking whether an Accountant passcode has been set..."
+      : accountantPasscodeStatus
+        ? "Enter the Accountant passcode set by a partner."
+        : "No Accountant passcode is set. A signed-in partner must set it under Balance Sheet → Accounts first.");
+    app.querySelector("#loginForm button[type='submit']").disabled = accountantPasscodeStatus !== true;
+  }
+  app.querySelectorAll("[data-partner]").forEach((button) => button.addEventListener("click", async () => {
+    selectedPartner = button.dataset.partner;
+    accountantPasscodeStatus = null;
+    accountantStatusError = "";
+    loginMarkup();
+    if (selectedPartner !== "Accountant") return;
+    try {
+      const response = await fetch("/api/accountant/status");
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not check the Accountant passcode.");
+      accountantPasscodeStatus = result.passcodeSet === true;
+    } catch (error) {
+      accountantStatusError = error.message || "Could not check the Accountant passcode.";
+    }
+    if (selectedPartner === "Accountant") loginMarkup();
+  }));
   app.querySelector("#loginForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     const response = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ partner: selectedPartner, passcode: app.querySelector("#passcode").value }) });
@@ -634,7 +660,7 @@ function balanceScreen() {
     <div class="grid stats-grid">${statCard("Assets", cad(m.assets), "Cash + investment accounts", "◫", assetParts)}${statCard("Liquid Assets", cad(m.liquid), "Accessible cash balances", "◉", `${cad(amount(accounts.filter((a) => a.kind === "cash")))} across recorded cash accounts = ${cad(m.liquid)}`)}${statCard("Illiquid Assets", cad(Math.max(0, subtractMoney(m.assets, m.liquid))), "Investments & long-term holdings", "▤", `${cad(m.assets)} − ${cad(m.liquid)} = ${cad(Math.max(0, subtractMoney(m.assets, m.liquid)))}`)}${statCard("Net Worth", cad(m.netWorth), "Assets less all liabilities", "↗", `${cad(m.assets)} − ${cad(m.debt)} = ${cad(m.netWorth)}`)}</div>
     ${sectionCard("Ownership Breakdown", "Personal accounts and the shared household bucket. Joint balances are included once in Combined Household.", `<div class="table-wrap owner-table-wrap"><table class="owner-balance-table mobile-table"><thead><tr>${["Owner","Liquid assets","Investments","Total assets","Liabilities","Net worth"].map((label)=>`<th>${esc(label)}</th>`).join("")}</tr></thead><tbody>${rows}<tr class="household-total"><td data-label="Owner"><strong>Household total</strong></td><td data-label="Liquid assets" class="amount">${cad(amount(accounts.filter((a)=>a.kind==="cash")))}</td><td data-label="Investments" class="amount">${cad(amount(accounts.filter((a)=>a.kind==="investment")))}</td><td data-label="Total assets" class="amount">${cad(m.assets)}</td><td data-label="Liabilities" class="amount">${cad(m.debt)}</td><td data-label="Net worth" class="amount">${cad(m.netWorth)}</td></tr></tbody></table></div>`, `<label class="muted" style="font-size:10px">Shared money in one-person view <strong>${jointShare}%</strong></label><input id="jointShare" type="range" min="0" max="100" value="${jointShare}" style="width:95px;accent-color:#32865a">`)}
     <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Money Health</h2><p>Indicators based on tracked data, with plain explanations.</p></div></div><div class="ratio-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">${ratioCard("Savings Rate", pct(m.savingsRate, 1), "Actual income less expenses", `${cad(subtractMoney(m.income,m.expenses))} ÷ ${cad(m.income)} = ${pct(m.savingsRate,1)}`)}${ratioCard("Debt-to-Income Ratio", pct(m.dti, 1), "Scheduled debt payments ÷ gross", `${cad(m.monthlyDebtPayments)} ÷ ${cad(m.grossMonthly)} = ${pct(m.dti,1)}`)}${ratioCard("Liquidity Ratio / Emergency Runway", `${m.liquidRatio.toFixed(1)} mo`, "Target: 3–6 months", `${cad(m.liquid)} ÷ ${cad(m.essentials)} essential expenses = ${m.liquidRatio.toFixed(1)} months`)}${ratioCard("Debt-to-Asset Ratio", pct(m.debtAsset, 1), "Liabilities ÷ assets", `${cad(m.debt)} ÷ ${cad(m.assets)} = ${pct(m.debtAsset,1)}`)}</div></section></div>
-    ${sectionCard("Accounts", "Account management lives here. Cash accounts are classified liquid; investment holdings are classified illiquid in the account data. Closed accounts with balances remain included until their balances are updated.", `${accountTable(accounts)}${signedInUser !== "Accountant" ? `<div class="modal-actions"><button class="button" data-action="accountant-passcode">Set Accountant passcode</button><button class="button" data-action="start-fresh">Start fresh</button></div>` : ""}`)}`;
+    ${sectionCard("Accounts", "Account management lives here. Cash accounts are classified liquid; investment holdings are classified illiquid in the account data. Closed accounts with balances remain included until their balances are updated.", `${accountTable(accounts)}<div class="modal-actions">${signedInUser !== "Accountant" ? `<button class="button" data-action="accountant-passcode">Set Accountant passcode</button>` : ""}<button class="button" data-action="start-fresh">Start fresh</button></div>`)}`;
 }
 function accountTable(accounts) {
   const labels = ["Account", "Institution", "Owner", "Type", "Balance", "Details", "Actions"];
@@ -975,24 +1001,15 @@ function pageMarkup() {
       }
     });
   }
-  if (signedInUser === "Accountant") stripAccountantControls(page);
   bindPageEvents();
-}
-
-function stripAccountantControls(root) {
-  const allowed = new Set(["backdrop", "modal-close", "message-add", "message-edit", "message-delete-ask", "message-delete-confirm", "flag-status", "return-task-create", "return-task-finish", "return-task-edit", "return-task-delete"]);
-  root.querySelectorAll("[data-action]").forEach((element) => { if (!allowed.has(element.dataset.action)) element.remove(); });
-  root.querySelectorAll("button:disabled,[data-modal],[data-edit-account],[data-edit-transaction],[data-edit-schedule],[data-split],[data-confirm-receipt],#homeStockForm,#creditScoreForm").forEach((element) => element.remove());
-  root.querySelectorAll(".category-plan-weight,#snowballExtra,.investment-room").forEach((input) => {
-    const label = document.createElement("span");
-    label.textContent = input.value;
-    input.replaceWith(label);
-  });
 }
 
 function modalMarkup() {
   if (modal === "start-fresh") {
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Start fresh?</h2><p>This permanently deletes all accounts, transactions, expenses, receipts and attached files, debts, contributions, schedules, notes, tasks, history, and plan figures. Your household name, default budget shares, and Accountant passcode are kept.</p><div class="modal-actions"><button class="button" data-action="modal-close">Cancel</button><button class="button primary" data-action="start-fresh-confirm">Delete all household data</button></div></section></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Start fresh?</h2><p>This deletes all accounts, records, expenses, receipts and attached files, debts, contributions, schedules, notes, tasks, history, and plan figures. This cannot be undone. Your household name, default budget shares, and Accountant passcode are kept.</p><div class="modal-actions"><button class="button" data-action="modal-close">Cancel</button><button class="button primary" data-action="start-fresh-confirm">Yes, wipe everything</button></div></section></div>`;
+  }
+  if (modal === "start-fresh-passcode") {
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Confirm your workspace passcode</h2><p>Enter the workspace passcode to permanently wipe the household data.</p><form id="startFreshForm"><label>Workspace passcode <input class="input" type="password" name="passcode" required autocomplete="current-password"></label><p id="startFreshError" role="alert"></p><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary" type="submit">Wipe household data</button></div></form></section></div>`;
   }
   if (modal === "accountant-passcode") {
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Set Accountant passcode</h2><p>A partner sets this before the Accountant signs in. Setting a new passcode replaces the old one.</p><form id="accountantPasscodeForm"><label>New passcode <input class="input" type="password" name="passcode" minlength="8" maxlength="128" required autocomplete="new-password"></label><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save passcode</button></div></form></section></div>`;
@@ -1172,11 +1189,6 @@ function render() {
   if (!signedInUser || !state) { loginMarkup(); return; }
   app.innerHTML = shellMarkup();
   pageMarkup();
-  if (signedInUser === "Accountant") {
-    app.querySelector(".sidebar [data-modal]")?.remove();
-    const dialog = app.querySelector(".modal-backdrop");
-    if (dialog) stripAccountantControls(dialog);
-  }
   bindGlobalEvents();
   if (modal) bindModalEvents();
 }
@@ -1304,10 +1316,7 @@ async function handleAction(event) {
     modal = action; render(); return;
   }
   if (action === "start-fresh-confirm") {
-    const response = await fetch("/api/start-fresh", { method:"POST" });
-    const result = await response.json();
-    if (!response.ok) { showToast(result.error || "Could not clear household data."); return; }
-    state = result.state; modal = ""; render(); showToast("Household data deleted."); return;
+    modal = "start-fresh-passcode"; render(); return;
   }
   if (action === "message-add" || action === "message-edit") {
     modal = { type:"message-edit", id:event.currentTarget.dataset.messageId }; render(); return;
@@ -1625,6 +1634,23 @@ function bindModalEvents() {
   const modalRoot = app.querySelector(".modal-backdrop");
   if (!modalRoot || modalRoot.dataset.bound === "1") return;
   modalRoot.dataset.bound = "1";
+  app.querySelector("#startFreshForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector("button[type='submit']");
+    button.disabled = true;
+    try {
+      const passcode = new FormData(form).get("passcode");
+      const response = await fetch("/api/start-fresh", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ passcode }) });
+      const result = await response.json();
+      if (!response.ok) { form.querySelector("#startFreshError").textContent = result.error || "Could not clear household data."; return; }
+      state = result.state; modal = ""; render(); showToast("Your household workspace is now empty.");
+    } catch (error) {
+      form.querySelector("#startFreshError").textContent = error.message || "Could not clear household data.";
+    } finally {
+      button.disabled = false;
+    }
+  });
   app.querySelectorAll(".modal-backdrop[data-action], .modal [data-action]").forEach((button)=>button.addEventListener("click",handleAction));
   app.querySelectorAll(".modal [data-modal]").forEach((button)=>button.addEventListener("click",()=>{modal=button.dataset.modal;if(modal==="import")window.selectedCsv=null;render();bindModalEvents();}));
   const accountType=app.querySelector("#accountForm select[name='accountType']");

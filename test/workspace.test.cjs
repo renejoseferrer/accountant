@@ -31,6 +31,7 @@ test("empty workspace, partner-provisioned accountant permissions, messages, and
     }
     const unprovisioned = await request("/api/login", "POST", { partner: "Accountant", passcode: "local-test-password" });
     assert.equal(unprovisioned.response.status, 401);
+    assert.equal((await request("/api/accountant/status")).data.passcodeSet, false);
     const partner = await request("/api/login", "POST", { partner: "Partner A", passcode: "1234" });
     assert.equal(partner.response.status, 200);
     const partnerCookie = partner.response.headers.get("set-cookie").split(";")[0];
@@ -38,19 +39,15 @@ test("empty workspace, partner-provisioned accountant permissions, messages, and
     for (const key of ["accounts", "transactions", "schedule", "groceryReceipts", "history"]) assert.equal(state[key].length, 0);
     assert.deepEqual(state.budget.map((entry) => entry.target), ["55.00", "5.00", "10.00", "15.00", "15.00"]);
     assert.equal((await request("/api/accountant/passcode", "POST", { passcode: "local-test-password" }, partnerCookie)).response.status, 200);
+    assert.equal((await request("/api/accountant/status")).data.passcodeSet, true);
+    assert.equal((await request("/api/login", "POST", { partner: "Accountant", passcode: "1234" })).response.status, 401);
     const login = await request("/api/login", "POST", { partner: "Accountant", passcode: "local-test-password" });
     assert.equal(login.response.status, 200);
     const accountantCookie = login.response.headers.get("set-cookie").split(";")[0];
     state = (await request("/api/state", "GET", null, accountantCookie)).data.state;
     assert.equal(state.accountantPasscodeSet, true);
     assert.equal(state.accountantCredential, undefined);
-    for (const [route, method, data] of [
-      ["/api/state", "PUT", { accounts: [] }],
-      ["/api/start-fresh", "POST", {}],
-      ["/api/accountant/passcode", "POST", { passcode: "another-password" }],
-      ["/api/receipts", "POST", {}],
-      ["/api/transactions/import", "POST", {}]
-    ]) assert.equal((await request(route, method, data, accountantCookie)).response.status, 403, route);
+    assert.equal((await request("/api/accountant/passcode", "POST", { passcode: "another-password" }, accountantCookie)).response.status, 403);
     const note = await request("/api/accountant-messages", "POST", { title: "Test", body: "A note" }, accountantCookie);
     assert.equal(note.response.status, 201);
     assert.equal(note.data.state.accountantMessages[0].author, "Accountant");
@@ -62,7 +59,12 @@ test("empty workspace, partner-provisioned accountant permissions, messages, and
       accounts: [{ id: "cash", name: "Cash", kind: "cash", accountType: "Chequing", owner: "Partner A", balance: 90 }],
       transactions: [{ id: "expense", date: "2026-01-01", merchant: "Store", amount: 10, category: "Shopping", owner: "Partner A", accountId: "cash", account: "Cash", type: "expense", status: "Actual", classification: "Wants" }]
     };
-    assert.equal((await request("/api/state", "PUT", records, partnerCookie)).response.status, 200);
+    const saved = await request("/api/state", "PUT", records, accountantCookie);
+    assert.equal(saved.response.status, 200);
+    assert.ok(saved.data.state.classificationChanges.some((entry) => entry.changedBy === "Accountant" && entry.target === "transactions:expense"));
+    const rejectedReset = await request("/api/start-fresh", "POST", { passcode: "wrong" }, accountantCookie);
+    assert.equal(rejectedReset.response.status, 401);
+    assert.equal((await request("/api/state", "GET", null, accountantCookie)).data.state.transactions.length, 1);
     const flag = await request("/api/accountant-flags", "PUT", { id: "test-flag", status: "dealt with" }, accountantCookie);
     assert.equal(flag.data.state.accountantFlags["test-flag"].changedBy, "Accountant");
     const created = await request("/api/return-tasks", "POST", { transactionId: "expense" }, accountantCookie);
@@ -80,7 +82,7 @@ test("empty workspace, partner-provisioned accountant permissions, messages, and
     const deletedTask = await request(`/api/return-tasks/${taskId}`, "DELETE", null, accountantCookie);
     assert.equal(deletedTask.response.status, 200);
     assert.equal(deletedTask.data.state.transactions.find((entry) => entry.refundFor === "expense").amountCents, 1000);
-    const fresh = await request("/api/start-fresh", "POST", {}, partnerCookie);
+    const fresh = await request("/api/start-fresh", "POST", { passcode: "1234" }, accountantCookie);
     assert.equal(fresh.response.status, 200);
     assert.equal(fresh.data.state.accountantMessages.length, 0);
     assert.equal(fresh.data.state.accounts.length, 0);

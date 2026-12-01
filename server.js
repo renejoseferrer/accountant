@@ -2,6 +2,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { AsyncLocalStorage } = require("node:async_hooks");
 const HouseholdMath = require("./public/household-math.js");
 const ReceiptValidation = require("./lib/receipt-validation.cjs");
 const Classification = require("./lib/classification.cjs");
@@ -14,6 +15,7 @@ const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : pat
 const DATA_FILE = path.join(DATA_DIR, "household.json");
 const PORT = Number(process.env.PORT || 3000);
 const sessions = new Map();
+const requestContext = new AsyncLocalStorage();
 const plaidItems = new Map();
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -41,6 +43,8 @@ function readData() {
 
 function writeData(data) {
   normalizeMoneyState(data);
+  const context = requestContext.getStore();
+  if (context?.user && !context.skipActivity) Workspace.recordActivity(readData(), data, context.user);
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
 }
 
@@ -379,7 +383,7 @@ async function syncPlaidItems(items) {
   return { imported, state: publicState(state) };
 }
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => requestContext.run({}, async () => {
   const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   try {
     if (req.method === "GET" && url.pathname === "/health") {
@@ -387,6 +391,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/api/session") {
       return send(res, 200, { user: currentUser(req) });
+    }
+    if (req.method === "GET" && url.pathname === "/api/accountant/status") {
+      return send(res, 200, { passcodeSet: Boolean(readData().accountantCredential) });
     }
     if (req.method === "POST" && url.pathname === "/api/login") {
       const { partner, passcode } = await body(req);
@@ -413,13 +420,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith("/api/")) {
       const user = requireUser(req, res);
       if (!user) return;
-      if (user === "Accountant" && req.method !== "GET" &&
-          !url.pathname.startsWith("/api/accountant-messages") &&
-          !url.pathname.startsWith("/api/accountant-flags") &&
-          !url.pathname.startsWith("/api/return-tasks")) {
-        return send(res, 403, { error: "The Accountant profile cannot change household financial records or settings." });
-      }
+      requestContext.getStore().user = user;
       if (req.method === "POST" && url.pathname === "/api/accountant/passcode") {
+        if (user === "Accountant") return send(res, 403, { error: "A signed-in partner must set the Accountant passcode." });
         const input = await body(req);
         const state = readData();
         Workspace.setAccountantPasscode(state, input.passcode);
@@ -427,8 +430,18 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true });
       }
       if (req.method === "POST" && url.pathname === "/api/start-fresh") {
+        const { passcode } = await body(req);
+        if (process.env.NODE_ENV === "production" && !process.env.DEMO_PASSCODE) {
+          return send(res, 503, { error: "The workspace owner needs to configure DEMO_PASSCODE on the server." });
+        }
+        const expected = Buffer.from(process.env.DEMO_PASSCODE || "1234");
+        const supplied = Buffer.from(typeof passcode === "string" ? passcode : "");
+        if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
+          return send(res, 401, { error: "The workspace passcode did not match. Nothing was deleted." });
+        }
         const seed = JSON.parse(fs.readFileSync(SEED_FILE, "utf8"));
         const state = Workspace.emptyState(seed, readData());
+        requestContext.getStore().skipActivity = true;
         writeData(state);
         return send(res, 200, { state: publicState(state) });
       }
@@ -1049,7 +1062,7 @@ const server = http.createServer(async (req, res) => {
   } catch (error) {
     return send(res, Number(error.status) || 400, { error: error.message || "The request could not be completed." });
   }
-});
+}));
 
 ensureDataFile();
 
