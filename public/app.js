@@ -84,6 +84,7 @@ let debtSort = "snowball";
 let receiptDraft = null;
 let receiptSubmissionId = null;
 let receiptSaveInProgress = false;
+let manualTransactionSaveInProgress = false;
 let receiptAttachmentDraft = null;
 let receiptTotalTouched = false;
 let receiptSearch = "";
@@ -105,54 +106,54 @@ function labelOwnerOptions(root) {
       option.value = value;
       option.textContent = `${displayName(value.slice(0, -5))} Only`;
     }
-    function addAccountantOwnerChoice(form, selectors, initialOwner) {
-      if (!form || signedInUser !== "Accountant") return;
-      const selects = selectors.map((selector) => form.querySelector(selector)).filter(Boolean);
-      if (!selects.length) return;
-      const firstAccount = state.accounts.find((account) => account.id === selects[0].value);
-      const owner = initialOwner || firstAccount?.owner || "Partner A";
-      const row = document.createElement("div");
-      row.className = "form-row";
-      row.innerHTML = `<label for="recordOwner">Record owner</label><select class="select" id="recordOwner" name="recordOwner">${["Partner A", "Partner B", "Joint"].map((item) => `<option value="${item}" ${item === owner ? "selected" : ""}>${esc(displayName(item))}</option>`).join("")}</select><small>Choose accounts owned by this person or by Joint.</small>`;
-      form.prepend(row);
-      const choice = row.querySelector("select");
-      const updateAccounts = () => {
-        selects.forEach((select) => {
-          let placeholder = select.querySelector("option[value='']");
-          if (!placeholder) {
-            placeholder = new Option("Choose a matching account", "");
-            select.prepend(placeholder);
-          }
-          for (const option of select.options) {
-            if (!option.value) continue;
-            const account = state.accounts.find((item) => item.id === option.value);
-            option.hidden = option.disabled = !account || account.owner !== choice.value;
-          }
-          if (!select.selectedOptions.length || select.selectedOptions[0].disabled) select.value = "";
-        });
-      };
-      choice.addEventListener("change", () => {
-        updateAccounts();
-        if (form.id === "receiptForm" && receiptDraft) {
-          receiptDraft.owner = choice.value;
-          receiptDraft.accountId = selects[0].value;
-        }
-      });
-      if (form.id === "receiptForm") selects[0].addEventListener("change", () => {
-        if (receiptDraft) receiptDraft.accountId = selects[0].value;
-      });
-      updateAccounts();
-    }
-    function accountantOwnerMatches(form, accountIds) {
-      const owner = form.elements.namedItem("recordOwner")?.value;
-      if (!owner) return true;
-      if (accountIds.some((id) => !state.accounts.some((account) => account.id === id && account.owner === owner))) {
-        showToast("Choose an account owned by the selected record owner.");
-        return false;
+  });
+}
+function addAccountantOwnerChoice(form, selectors, initialOwner) {
+  if (!form || signedInUser !== "Accountant") return;
+  const selects = selectors.map((selector) => form.querySelector(selector)).filter(Boolean);
+  if (!selects.length) return;
+  const firstAccount = state.accounts.find((account) => account.id === selects[0].value);
+  const owner = initialOwner || firstAccount?.owner || "Partner A";
+  const row = document.createElement("div");
+  row.className = "form-row";
+  row.innerHTML = `<label for="recordOwner">Record owner</label><select class="select" id="recordOwner" name="recordOwner">${["Partner A", "Partner B", "Joint"].map((item) => `<option value="${item}" ${item === owner ? "selected" : ""}>${esc(displayName(item))}</option>`).join("")}</select><small>${form.id === "manualTransferForm" ? "Choose a source account for this owner; the destination may have a different owner." : "Choose accounts owned by this person or by Joint."}</small>`;
+  form.prepend(row);
+  const choice = row.querySelector("select");
+  const updateAccounts = () => {
+    selects.forEach((select) => {
+      let placeholder = select.querySelector("option[value='']");
+      if (!placeholder) {
+        placeholder = new Option("Choose a matching account", "");
+        select.prepend(placeholder);
       }
-      return true;
+      for (const option of select.options) {
+        if (!option.value) continue;
+        const account = state.accounts.find((item) => item.id === option.value);
+        option.hidden = option.disabled = !account || account.owner !== choice.value;
+      }
+      if (!select.selectedOptions.length || select.selectedOptions[0].disabled) select.value = "";
+    });
+  };
+  choice.addEventListener("change", () => {
+    updateAccounts();
+    if (form.id === "receiptForm" && receiptDraft) {
+      receiptDraft.owner = choice.value;
+      receiptDraft.accountId = selects[0].value;
     }
   });
+  if (form.id === "receiptForm") selects[0].addEventListener("change", () => {
+    if (receiptDraft) receiptDraft.accountId = selects[0].value;
+  });
+  updateAccounts();
+}
+function accountantOwnerMatches(form, accountIds) {
+  const owner = form.elements.namedItem("recordOwner")?.value;
+  if (!owner) return true;
+  if (accountIds.some((id) => !state.accounts.some((account) => account.id === id && account.owner === owner))) {
+    showToast("Choose an account owned by the selected record owner.");
+    return false;
+  }
+  return true;
 }
 const toCents = HouseholdMath.toCents;
 const fromCents = (value) => value / 100;
@@ -1408,6 +1409,10 @@ async function handleAction(event) {
     showToast("Please wait while the expense is saving.");
     return;
   }
+  if (manualTransactionSaveInProgress && ["modal-close", "backdrop"].includes(action)) {
+    showToast("Please wait while the entry is saving.");
+    return;
+  }
   if (action === "start-fresh" || action === "accountant-passcode" || action === "profile-names") {
     modal = action; render(); return;
   }
@@ -1748,7 +1753,7 @@ function bindModalEvents() {
   modalRoot.dataset.bound = "1";
   if (signedInUser === "Accountant") {
     if (modal === "transaction") addAccountantOwnerChoice(app.querySelector("#transactionForm"), ["select[name='accountId']", "select[name='debtAccountId']"]);
-    if (modal?.type === "manual-transfer" && !modal.id) addAccountantOwnerChoice(app.querySelector("#manualTransferForm"), ["select[name='sourceAccountId']", "select[name='targetAccountId']"]);
+    if (modal?.type === "manual-transfer" && !modal.id) addAccountantOwnerChoice(app.querySelector("#manualTransferForm"), ["select[name='sourceAccountId']"]);
     if (modal === "receipt-entry" || modal === "receipt-scan") addAccountantOwnerChoice(app.querySelector("#receiptForm"), ["#receiptAccount"], receiptDraft?.owner);
     if (modal === "contribution") addAccountantOwnerChoice(app.querySelector("#investmentContributionForm"), ["select[name='investmentAccountId']", "select[name='cashAccountId']"]);
   }
@@ -1886,13 +1891,30 @@ function bindModalEvents() {
   });
   app.querySelector("#accountForm")?.addEventListener("submit",saveAccount);
   app.querySelector("#investmentContributionForm")?.addEventListener("submit",saveInvestmentContribution);
-  app.querySelector("#transactionForm")?.addEventListener("submit",saveManualTransaction);
+  manualTransactionForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (manualTransactionSaveInProgress) return;
+    const button = manualTransactionForm.querySelector(".modal-actions .button.primary");
+    manualTransactionSaveInProgress = true;
+    button.disabled = true;
+    try { await saveManualTransaction(event); }
+    catch (error) { showToast(`Could not complete the entry: ${error.message || "unexpected error"}. Refresh before retrying.`); }
+    finally { manualTransactionSaveInProgress = false; button.disabled = false; }
+  });
+  const updateTransactionAccountLabel = () => {
+    if (!manualTransactionForm) return;
+    const type = manualTransactionForm.elements.namedItem("type").value;
+    manualTransactionForm.elements.namedItem("accountId").previousElementSibling.textContent =
+      type === "income" ? "Account receiving the income" : type === "debt" ? "Cash account paying the debt" : "Account";
+  };
+  updateTransactionAccountLabel();
   app.querySelector("#transactionForm select[name='type']")?.addEventListener("change",event=>{
     if (event.target.value === "manual-transfer") { modal={type:"manual-transfer"}; render(); return; }
     const debtPayment=event.target.value==="debt";
     app.querySelector("#debtTargetWrap").hidden=!debtPayment;
     if(debtPayment)app.querySelector("#transactionForm select[name='category']").value="Debt repayment";
     else if(event.target.value==="income")app.querySelector("#transactionForm select[name='category']").value="Salary";
+    updateTransactionAccountLabel();
   });
   app.querySelector("#manualTransferForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1901,7 +1923,7 @@ function bindModalEvents() {
     if (button.disabled) return;
     const data = new FormData(form);
     if (data.get("sourceAccountId") === data.get("targetAccountId")) { showToast("Choose two different accounts."); return; }
-    if (!accountantOwnerMatches(form, [data.get("sourceAccountId"), data.get("targetAccountId")])) return;
+    if (!accountantOwnerMatches(form, [data.get("sourceAccountId")])) return;
     button.disabled = true;
     try {
       const id = modal.id;
@@ -2409,6 +2431,16 @@ function exportTaxCsv() {
 }
 
 document.addEventListener("click",(event)=>{if(!event.target.closest(".term"))document.querySelectorAll(".term.open").forEach((item)=>item.classList.remove("open"));});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !["transaction", "receipt-entry", "receipt-scan"].includes(modal)) return;
+  event.preventDefault();
+  if (receiptSaveInProgress || manualTransactionSaveInProgress) {
+    showToast("Please wait while the entry is saving.");
+    return;
+  }
+  modal = "";
+  render();
+});
 (async function init(){
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch((error) => console.error("Could not register the app's offline shell:", error));
