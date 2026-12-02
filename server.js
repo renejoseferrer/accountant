@@ -390,6 +390,9 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
     if (req.method === "GET" && url.pathname === "/api/session") {
       return send(res, 200, { user: currentUser(req) });
     }
+    if (req.method === "GET" && url.pathname === "/api/profile-names") {
+      return send(res, 200, { names: readData(true).profileNames || {} });
+    }
     if (req.method === "GET" && url.pathname === "/api/accountant/status") {
       return send(res, 200, { passcodeSet: Boolean(readData().accountantCredential) });
     }
@@ -419,6 +422,13 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
       const user = requireUser(req, res);
       if (!user) return;
       requestContext.getStore().user = user;
+      if (req.method === "PUT" && url.pathname === "/api/profile-names") {
+        const input = await body(req);
+        const state = readData(true);
+        Workspace.saveProfileNames(state, input);
+        writeData(state, true);
+        return send(res, 200, { names: state.profileNames, household: state.household });
+      }
       if ((url.pathname === "/api/manual-transfers" && req.method === "POST") ||
           (url.pathname.startsWith("/api/manual-transfers/") && ["PUT", "DELETE"].includes(req.method))) {
         const id = url.pathname === "/api/manual-transfers" ? null : decodeURIComponent(url.pathname.slice("/api/manual-transfers/".length));

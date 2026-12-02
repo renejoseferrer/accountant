@@ -52,8 +52,8 @@ button { cursor: pointer; }
 .user-chip { display:flex; align-items:center; gap:10px; padding:12px 10px 0; border-top:1px solid var(--line); }
 .avatar { width:33px; height:33px; display:grid; place-items:center; border-radius:50%; background:#dfede4; color:#276443; font-weight:700; font-size:12px; }
 .user-meta { flex:1; min-width:0; }
-.user-name { font-size:12px; font-weight:700; }
-.user-home { font-size:10px; color:var(--muted); margin-top:3px; }
+.user-name { font-size:12px; font-weight:700; overflow-wrap:anywhere; }
+.user-home { font-size:10px; color:var(--muted); margin-top:3px; overflow-wrap:anywhere; }
 .main-area { min-width:0; }
 .topbar { height:74px; padding:0 36px; border-bottom:1px solid var(--line); display:flex; align-items:center; justify-content:space-between; background:rgba(255,255,255,.75); position:sticky; top:0; z-index:3; backdrop-filter:blur(12px); }
 .crumbs { display:flex; align-items:center; gap:9px; color:var(--muted); font-size:12px; }
@@ -109,7 +109,7 @@ h3 { font:700 13px Manrope; margin:0; }
 .stacked-bar { display:flex; height:10px; gap:2px; margin:0 20px 18px; border-radius:8px; overflow:hidden; }
 .stacked-bar span { min-width:2px; }
 .owner-list { padding:0 20px; display:flex; flex-direction:column; gap:14px; }
-.owner-row { display:grid; grid-template-columns:10px 1fr auto; align-items:center; gap:9px; font-size:11px; color:#6c7971; }
+.owner-row { display:grid; grid-template-columns:10px minmax(0,1fr) auto; align-items:center; gap:9px; font-size:11px; color:#6c7971; overflow-wrap:anywhere; }
 .owner-dot { width:8px;height:8px;border-radius:50%; }
 .owner-row strong { color:#35453b; font-size:11px; }
 .section-card { margin-bottom:17px; overflow:hidden; }
@@ -302,7 +302,7 @@ tr:last-child td { border-bottom:0; }
 .partner-choice { display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:18px; }
 .partner-option { background:#fff;border:1px solid var(--line);border-radius:11px;padding:13px;text-align:left;color:#4e5e53; }
 .partner-option.selected { border-color:#6fa781;background:#f1f8f3;box-shadow:0 0 0 2px #e4f1e7; }
-.partner-option strong { display:block;font-size:12px;margin-bottom:4px; }
+.partner-option strong { display:block;font-size:12px;margin-bottom:4px;overflow-wrap:anywhere; }
 .partner-option span { color:var(--muted);font-size:10px; }
 .login-form .form-row { margin-bottom:13px; }
 .login-form .input { height:42px;width:100%; }
