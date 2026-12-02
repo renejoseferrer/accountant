@@ -33,18 +33,16 @@ function ensureDataFile() {
   fs.copyFileSync(SEED_FILE, DATA_FILE);
 }
 
-function readData() {
+function readData(raw = false) {
   const data = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
-  const before = JSON.stringify(data);
-  normalizeMoneyState(data);
-  if (JSON.stringify(data) !== before) fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
+  if (!raw) normalizeMoneyState(data);
   return data;
 }
 
-function writeData(data) {
-  normalizeMoneyState(data);
+function writeData(data, raw = false) {
+  if (!raw) normalizeMoneyState(data);
   const context = requestContext.getStore();
-  if (context?.user && !context.skipActivity) Workspace.recordActivity(readData(), data, context.user);
+  if (context?.user && !context.skipActivity) Workspace.recordActivity(readData(raw), data, context.user);
   fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
 }
 
@@ -421,6 +419,16 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
       const user = requireUser(req, res);
       if (!user) return;
       requestContext.getStore().user = user;
+      if ((url.pathname === "/api/manual-transfers" && req.method === "POST") ||
+          (url.pathname.startsWith("/api/manual-transfers/") && ["PUT", "DELETE"].includes(req.method))) {
+        const id = url.pathname === "/api/manual-transfers" ? null : decodeURIComponent(url.pathname.slice("/api/manual-transfers/".length));
+        if (url.pathname !== "/api/manual-transfers" && !id) return send(res, 400, { error: "Choose a transfer." });
+        const input = req.method === "DELETE" ? null : await body(req);
+        const state = readData(true);
+        Workspace.saveManualTransfer(state, input, id, req.method === "DELETE");
+        writeData(state, true);
+        return send(res, 200, { state: publicState(normalizeMoneyState(JSON.parse(JSON.stringify(state)))) });
+      }
       if (req.method === "POST" && url.pathname === "/api/accountant/passcode") {
         if (user === "Accountant") return send(res, 403, { error: "A signed-in partner must set the Accountant passcode." });
         const input = await body(req);
@@ -504,8 +512,15 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         return res.end(bytes);
       }
       if (req.method === "POST" && url.pathname === "/api/receipts") {
-        const input = ReceiptValidation.validateReceiptInput(await body(req));
+        const submitted = await body(req);
+        const requestId = submitted.requestId;
+        if (requestId !== undefined && (typeof requestId !== "string" || !/^[a-f0-9-]{36}$/i.test(requestId))) {
+          return send(res, 400, { error: "Invalid expense submission identifier." });
+        }
         const state = readData();
+        const previous = requestId && (state.groceryReceipts || []).find((receipt) => receipt.requestId === requestId);
+        if (previous) return send(res, 200, { receipt: ReceiptValidation.safeReceipt(previous), state: publicState(state) });
+        const input = ReceiptValidation.validateReceiptInput(submitted);
         input.items = Classification.prepareReceiptClassifications(state, input);
         const account = state.accounts.find((item) => item.id === input.accountId && item.owner === input.owner);
         if (!account || !["cash", "liability"].includes(account.kind)) {
@@ -532,6 +547,7 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
             classificationConfidence: item.classificationConfidence,
             classificationSource: item.classificationSource,
             classificationConfirmed: item.classificationConfirmed,
+            kind: item.kind,
             amount: item.lineTotalCents / 100,
             amountCents: item.lineTotalCents
           })),
@@ -549,6 +565,7 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
           (account.kind === "liability" ? input.receiptTotalCents : -input.receiptTotalCents)) / 100;
         const receipt = {
           id,
+          ...(requestId ? { requestId } : {}),
           merchant: input.merchant,
           date: input.date,
           owner: account.owner,
@@ -570,7 +587,7 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         state.groceryReceipts.unshift(receipt);
         state.transactions.unshift(transaction);
         writeData(state);
-        return send(res, 201, { receipt: ReceiptValidation.safeReceipt(receipt) });
+        return send(res, 201, { receipt: ReceiptValidation.safeReceipt(receipt), state: publicState(state) });
       }
       if (req.method === "PATCH" && url.pathname.startsWith("/api/receipts/")) {
         const id = decodeURIComponent(url.pathname.split("/").pop());

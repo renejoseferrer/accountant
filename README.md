@@ -23,7 +23,7 @@ Vercel Functions are stateless, so the deployed app stores household state in Ne
    - `DATABASE_URL` — the Neon pooled connection string from the project’s **Connect** dialog. Keep it server-only; never put it in browser code.
    - `DEMO_PASSCODE` — a long, unique passphrase to share privately with your wife.
    - `SESSION_SECRET` — a separate random secret; generate one locally with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`.
-5. Apply the environment variables to **Production**, then redeploy. The first successful household data request seeds the Neon row from `data/household.json`.
+5. Apply the environment variables to **Production**, then redeploy. The production API requires an existing household row and does not create or reset one automatically.
 6. Share the HTTPS deployment URL and `DEMO_PASSCODE` privately. Both of you can select Partner A or Partner B in the shared household workspace.
 
 The database connection string is used only by the Vercel Function, and writes use a version check to reduce concurrent updates. Use separate Neon branches or projects for preview deployments if you do not want them sharing household data.
@@ -63,13 +63,14 @@ Expected paydays and bills remain separate from actual balances. The app include
 - When a receipt item is marked against a high-confidence needs/wants suggestion, confirm the exception before saving; the selected mark and the reason are recorded in Changes by your accountant.
 - Credit Score is a history and planning view, not a bureau connection. Its estimate is explicitly labeled unofficial; recorded scores can be entered manually.
 - Add investment contributions from Investments. Each is a neutral account-to-account transfer shown in Smart Ledger and Budgeting, not a household expense.
+- Smart Ledger can record, edit, and remove neutral manual transfers between distinct open cash or investment accounts. Debt payments use the separate debt-payment entry.
+- Itemized expenses support negative Savings / discount lines. Ordinary item prices remain non-negative, and all lines must sum to the receipt total.
 - Close an account to exclude its balance from current totals while preserving linked history. Removing an account removes its balance but keeps linked records as history; those records can no longer adjust the removed account.
 - A signed-in partner sets the Accountant's separate passcode from Balance Sheet → Accounts; it must differ from the workspace passcode. The Accountant has full household access, but only a partner can set or replace that passcode. Changes are attributed to the signed-in profile in Changes by your accountant.
 - Overview → Accountant Messages contains household notes, flags, and return reminders. A returned task creates a linked refund; a kept task requires a reason.
 - Investments shows four non-account setup placeholders until each type is set up. Enter and save room figures on that page; the initial zero is not a verified CRA value.
 - Balance Sheet → Accounts → Start fresh asks for confirmation and then the workspace passcode before permanently removing household data, including receipt proof. It retains the household name, default budget shares, and Accountant passcode.
-- The empty-workspace release performs a one-time reset of an existing Neon household on its first household-data access. The reset marker is persisted with the state, so later visits and Start fresh do not trigger another release reset. It retains the household name and Accountant passcode. Deployments sharing the same Neon database share this reset.
-- This release also removes the leftover account named `CHECK3 Test Account` once on the next household-data access, without removing other accounts or linked records.
+- Automatic release resets and test-account cleanup are disabled. Existing household data is not changed by deploying or reading the workspace.
 
 ## Debt plan, manual entries, and grocery receipts
 

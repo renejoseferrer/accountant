@@ -4,6 +4,24 @@ const Classification = require("../lib/classification.cjs");
 const ReceiptValidation = require("../lib/receipt-validation.cjs");
 const HouseholdMath = require("../public/household-math.js");
 
+test("discount lines reduce receipt totals and ordinary lines cannot be negative", () => {
+  const input = {
+    merchant: "Market", date: "2026-12-01", accountId: "a", owner: "Partner A", receiptTotalCents: 850,
+    items: [
+      { name: "Food", quantity: 1, unitPriceCents: 1000, lineTotalCents: 1000, category: "Groceries", classification: "Essentials" },
+      { name: "Member discount", kind: "discount", quantity: 1, unitPriceCents: -150, lineTotalCents: -150, category: "Other", classification: "Essentials" }
+    ]
+  };
+  const receipt = ReceiptValidation.validateReceiptInput(input);
+  assert.equal(receipt.items[1].lineTotalCents, -150);
+  assert.throws(() => ReceiptValidation.validateReceiptInput({ ...input, items: [input.items[0], { ...input.items[1], kind: "item" }] }));
+  assert.throws(() => ReceiptValidation.validateReceiptInput({ ...input, receiptTotalCents: 851 }));
+  const transaction = { type: "expense", status: "Actual", owner: "Joint", amount: 8.50, splits: receipt.items.map((item) => ({ amountCents: item.lineTotalCents, category: item.category, classification: item.classification })) };
+  const ledger = HouseholdMath.calculateLedger({ transactions: [transaction] }, "Partner A Only", 50);
+  assert.equal(ledger.expenseCents, 425);
+  assert.equal(ledger.essentialsCents, 425);
+});
+
 test("fast food stays Wants and staples differ from grocery treats", () => {
   const merchantRules = [{ merchant: "KFC", category: "Groceries", classification: "Essentials" }];
   const chicken = Classification.suggestClassification({

@@ -107,7 +107,8 @@
     const basisPoints = Math.max(0, Math.min(10000, toBasisPoints(jointShare)));
     const allocations = splits.map((split, index) => {
       const numerator = centsFor(split, "amount") * basisPoints;
-      return { index, cents: Math.floor(numerator / 10000), remainder: numerator % 10000 };
+      const cents = Math.floor(numerator / 10000);
+      return { index, cents, remainder: numerator - cents * 10000 };
     });
     const partnerATarget = roundDivision(
       splits.reduce((sum, split) => sum + centsFor(split, "amount"), 0) * basisPoints,

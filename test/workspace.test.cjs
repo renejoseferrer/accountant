@@ -5,6 +5,29 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const Workspace = require("../lib/workspace.cjs");
+
+test("manual asset transfers edit and reverse both balances without changing other records", () => {
+  const state = {
+    accounts: [
+      { id: "a", name: "Cash", kind: "cash", owner: "Partner A", balance: 100 },
+      { id: "b", name: "Savings", kind: "cash", owner: "Partner B", balance: 20 },
+      { id: "debt", name: "Debt", kind: "liability", owner: "Joint", balance: 10 }
+    ],
+    transactions: [{ id: "existing", type: "income", amount: 20 }]
+  };
+  const input = { date: "2026-12-01", amount: "12.50", sourceAccountId: "a", targetAccountId: "b", note: "" };
+  Workspace.saveManualTransfer(state, input, null);
+  const id = state.transactions[0].id;
+  assert.deepEqual(state.accounts.map((account) => account.balance), [87.5, 32.5, 10]);
+  assert.equal(state.transactions[0].category, "Internal transfer");
+  Workspace.saveManualTransfer(state, { ...input, amount: "5.00" }, id);
+  assert.deepEqual(state.accounts.map((account) => account.balance), [95, 25, 10]);
+  assert.throws(() => Workspace.saveManualTransfer(state, { ...input, targetAccountId: "debt" }, id));
+  Workspace.saveManualTransfer(state, null, id, true);
+  assert.deepEqual(state.accounts.map((account) => account.balance), [100, 20, 10]);
+  assert.deepEqual(state.transactions, [{ id: "existing", type: "income", amount: 20 }]);
+});
 
 test("empty workspace, partner-provisioned accountant permissions, messages, and reset", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "accountant-workspace-"));

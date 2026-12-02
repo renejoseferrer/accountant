@@ -81,6 +81,8 @@ let accountantPasscodeStatus = null;
 let accountantStatusError = "";
 let debtSort = "snowball";
 let receiptDraft = null;
+let receiptSubmissionId = null;
+let receiptSaveInProgress = false;
 let receiptAttachmentDraft = null;
 let receiptTotalTouched = false;
 let receiptSearch = "";
@@ -527,7 +529,9 @@ function transactionRow(t) {
   const classSummary=classified.length?`<small class="classification-row-summary">${cad(fromCents(essentialsCents))} Essentials · ${cad(fromCents(wantsCents))} Wants${flagCount?` · ${flagCount} flag(s)`:""}</small>`:"";
   const payShares=t.payAllocationCents?`<small class="classification-row-summary">Pay assigned: ${Object.entries(t.payAllocationCents).map(([share,cents])=>`${esc(share)} ${cad(fromCents(cents))}`).join(" · ")}</small>`:"";
   const importRemove = t.note === "CSV import" ? `<button type="button" class="table-action" data-action="import-delete" data-transaction-id="${esc(t.id)}">Remove import</button>` : "";
-  const manualActions = t.manual && t.type === "transfer" && t.category === "Investment contribution"
+  const manualActions = t.manualTransfer === true
+    ? `<button type="button" class="table-action" data-edit-transfer="${esc(t.id)}">Edit</button><button type="button" class="table-action" data-action="transaction-delete" data-transaction-id="${esc(t.id)}">Remove</button>`
+    : t.manual && t.type === "transfer" && t.category === "Investment contribution"
     ? `<button type="button" class="table-action" data-action="transaction-delete" data-transaction-id="${esc(t.id)}">Remove</button>`
     : t.manual && t.type !== "transfer"
       ? `<button type="button" class="table-action" data-edit-transaction="${esc(t.id)}">Edit</button>${t.type==="income"?`<button type="button" class="table-action" data-action="transaction-delete" data-transaction-id="${esc(t.id)}">Remove</button>`:""}`
@@ -1035,6 +1039,12 @@ function modalMarkup() {
     if (!transaction) return "";
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="deleteTransactionTitle"><div class="modal-head"><div><div class="eyebrow">Remove ledger entry</div><h2 id="deleteTransactionTitle">Remove ${esc(transaction.merchant)}?</h2></div><button type="button" class="modal-close" data-action="modal-close" aria-label="Close">×</button></div><p>This removes the ${cad(transaction.amount)} entry and reverses its recorded account balance changes. Any pay allocation attached to the entry will also be removed.</p><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button type="button" class="button primary" data-action="transaction-delete-confirm">Remove entry</button></div></section></div>`;
   }
+  if (modal?.type === "manual-transfer") {
+    const transaction = state.transactions.find((item) => item.id === modal.id && item.manualTransfer);
+    const accounts = state.accounts.filter((account) => !account.closed && ["cash", "investment"].includes(account.kind));
+    const options = (selected) => `<option value="">Choose an account</option>${accounts.map((account) => `<option value="${esc(account.id)}" ${account.id === selected ? "selected" : ""}>${esc(account.name)} · ${esc(account.owner)}</option>`).join("")}`;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><div class="modal-head"><div><div class="eyebrow">Manual ledger entry</div><h2>${transaction ? "Edit" : "Add"} transfer</h2></div><button type="button" class="modal-close" data-action="modal-close" aria-label="Close">×</button></div><p>Transfers between open cash and investment accounts are neutral. Use Debt payment for a debt.</p><form id="manualTransferForm"><div class="grid two-col"><div class="form-row"><label>From account</label><select class="select" name="sourceAccountId" required>${options(transaction?.sourceAccountId)}</select></div><div class="form-row"><label>To account</label><select class="select" name="targetAccountId" required>${options(transaction?.targetAccountId)}</select></div></div><div class="grid two-col"><div class="form-row"><label>Date</label><input class="input" type="date" name="date" required value="${esc(transaction?.date || householdDate())}"></div><div class="form-row"><label>Amount (CAD)</label><input class="input" type="number" min="0.01" step="0.01" name="amount" required value="${transaction?.amount ?? ""}"></div></div><div class="form-row"><label>Note (optional)</label><input class="input" name="note" maxlength="500" value="${esc(transaction?.note || "")}"></div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button type="submit" class="button primary">Save transfer</button></div></form></section></div>`;
+  }
   if (modal?.type === "budget-cover") {
     const target = modal.target;
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="coverTitle"><div class="modal-head"><div><div class="eyebrow">Rebalance category plan</div><h2 id="coverTitle">Cover ${esc(target.id)} overage?</h2></div><button type="button" class="modal-close" data-action="modal-close" aria-label="Close">×</button></div><p>Move ${cad(fromCents(modal.deficit))} from categories with money remaining. The plan total remains ${cad(fromCents(modal.incomeCents))}.</p><div class="metric-list">${modal.donors.map(({ row, cents }) => `<div class="metric-row"><span>${esc(row.id)} · move ${cad(fromCents(cents))}</span><strong>Planned ${cad(fromCents(row.plannedCents))} → ${cad(fromCents(row.plannedCents - cents))}</strong></div>`).join("")}<div class="metric-row"><span>${esc(target.id)}</span><strong>Planned ${cad(fromCents(target.plannedCents))} → ${cad(fromCents(target.plannedCents + modal.deficit))}</strong></div></div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button type="button" class="button primary" data-action="budget-cover-confirm">Confirm rebalancing</button></div></section></div>`;
@@ -1265,6 +1275,7 @@ function bindPageEvents() {
   page.querySelectorAll("[data-edit-account]").forEach((button)=>button.addEventListener("click",()=>{modal={type:"account",id:button.dataset.editAccount};render();bindModalEvents();}));
   page.querySelectorAll("[data-edit-schedule]").forEach((button)=>button.addEventListener("click",()=>{modal={type:"schedule",id:button.dataset.editSchedule};render();bindModalEvents();}));
   page.querySelectorAll("[data-edit-transaction]").forEach((button)=>button.addEventListener("click",()=>{modal={type:"transaction",id:button.dataset.editTransaction};render();bindModalEvents();}));
+  page.querySelectorAll("[data-edit-transfer]").forEach((button)=>button.addEventListener("click",()=>{modal={type:"manual-transfer",id:button.dataset.editTransfer};render();}));
   page.querySelectorAll("[data-view-receipt]").forEach((button)=>button.addEventListener("click",()=>{modal={type:"receipt-view",id:button.dataset.viewReceipt};render();bindModalEvents();}));
   page.querySelectorAll("[data-confirm-receipt]").forEach((button)=>button.addEventListener("click",async()=>{
     const response=await fetch(`/api/receipts/${encodeURIComponent(button.dataset.confirmReceipt)}`,{
@@ -1321,6 +1332,10 @@ function bindPageEvents() {
 }
 async function handleAction(event) {
   const action = event.currentTarget.dataset.action;
+  if (receiptSaveInProgress && ["modal-close", "backdrop", "receipt-add-item", "receipt-scan", "receipt-manual"].includes(action)) {
+    showToast("Please wait while the expense is saving.");
+    return;
+  }
   if (action === "start-fresh" || action === "accountant-passcode") {
     modal = action; render(); return;
   }
@@ -1381,6 +1396,7 @@ async function handleAction(event) {
     const accounts=state.accounts.filter((account)=>account.kind==="cash"||account.kind==="liability");
     const defaultAccount=accounts.find((account)=>account.owner===signedInUser&&account.kind==="cash")||accounts[0];
     receiptAttachmentDraft=null;
+    receiptSubmissionId=crypto.randomUUID();
     receiptTotalTouched=false;
     receiptDraft={merchant:"",date:householdDate(),receiptTotalCents:0,accountId:defaultAccount?.id||"",items:[]};
     modal=action==="receipt-scan"?"receipt-scan":"receipt-entry";
@@ -1446,13 +1462,22 @@ async function handleAction(event) {
     const transaction=state.transactions.find((item)=>item.id===transactionId);
     if (!transaction) { showToast("That transaction could not be found."); return; }
     if (action === "transaction-delete") {
-      if (!transaction.manual || (transaction.type !== "income" &&
+      if (!transaction.manual || (transaction.type !== "income" && !transaction.manualTransfer &&
           !(transaction.type === "transfer" && transaction.category === "Investment contribution"))) {
         showToast("Only manually entered income or investment contributions can be removed here.");
         return;
       }
       modal = { type: "transaction-delete", id: transaction.id };
       render();
+      return;
+    }
+    if (transaction.manualTransfer) {
+      try {
+        const response = await fetch(`/api/manual-transfers/${encodeURIComponent(transaction.id)}`, { method:"DELETE" });
+        const result = await response.json();
+        if (!response.ok) { showToast(result.error || "Could not remove transfer."); return; }
+        state = result.state; modal = ""; render(); showToast("Transfer removed and both balances restored.");
+      } catch (error) { showToast(error.message || "Could not remove transfer."); }
       return;
     }
     if(transaction?.type==="transfer"&&transaction.category==="Investment contribution"&&transaction.manual){
@@ -1693,6 +1718,9 @@ function bindModalEvents() {
     state = result.state; modal = ""; render(); showToast("Message saved.");
   });
   const manualTransactionForm=app.querySelector("#transactionForm");
+  if (manualTransactionForm && !modal?.id) {
+    manualTransactionForm.elements.namedItem("type").insertAdjacentHTML("beforeend", `<option value="manual-transfer">Transfer</option>`);
+  }
   if(manualTransactionForm && [...manualTransactionForm.elements.namedItem("type").options].some((option)=>option.value==="expense")){
     const markRow=document.createElement("div");
     markRow.className="form-row";
@@ -1764,14 +1792,43 @@ function bindModalEvents() {
   app.querySelector("#investmentContributionForm")?.addEventListener("submit",saveInvestmentContribution);
   app.querySelector("#transactionForm")?.addEventListener("submit",saveManualTransaction);
   app.querySelector("#transactionForm select[name='type']")?.addEventListener("change",event=>{
+    if (event.target.value === "manual-transfer") { modal={type:"manual-transfer"}; render(); return; }
     const debtPayment=event.target.value==="debt";
     app.querySelector("#debtTargetWrap").hidden=!debtPayment;
     if(debtPayment)app.querySelector("#transactionForm select[name='category']").value="Debt repayment";
     else if(event.target.value==="income")app.querySelector("#transactionForm select[name='category']").value="Salary";
   });
+  app.querySelector("#manualTransferForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector("button[type='submit']");
+    if (button.disabled) return;
+    const data = new FormData(form);
+    if (data.get("sourceAccountId") === data.get("targetAccountId")) { showToast("Choose two different accounts."); return; }
+    button.disabled = true;
+    try {
+      const id = modal.id;
+      const response = await fetch(id ? `/api/manual-transfers/${encodeURIComponent(id)}` : "/api/manual-transfers", {
+        method:id ? "PUT" : "POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({ date:data.get("date"), amount:data.get("amount"), sourceAccountId:data.get("sourceAccountId"), targetAccountId:data.get("targetAccountId"), note:data.get("note") })
+      });
+      const result = await response.json();
+      if (!response.ok) { showToast(result.error || "Could not save transfer."); return; }
+      state = result.state; modal = ""; render(); showToast("Transfer saved.");
+    } catch (error) { showToast(error.message || "Could not save transfer."); }
+    finally { button.disabled = false; }
+  });
   app.querySelector("#receiptImage")?.addEventListener("change",scanReceiptImage);
   app.querySelector("#receiptSearch")?.addEventListener("input",(event)=>{receiptSearch=event.target.value;});
-  app.querySelector("#receiptForm")?.addEventListener("submit",async(event)=>{event.preventDefault();await saveReceipt();});
+  app.querySelector("#receiptForm")?.addEventListener("submit",async(event)=>{
+    event.preventDefault();
+    if (receiptSaveInProgress) return;
+    const button = event.currentTarget.querySelector("button[type='submit']");
+    receiptSaveInProgress = true;
+    button.disabled = true;
+    try { await saveReceipt(); }
+    finally { receiptSaveInProgress = false; button.disabled = false; }
+  });
   const receiptForm = app.querySelector("#receiptForm");
   if (receiptForm) {
     const warning = document.createElement("div");
@@ -1781,6 +1838,26 @@ function bindModalEvents() {
     warning.innerHTML = `<p></p><label><input type="checkbox" id="receiptOverrideConfirmed"> Save these marks anyway</label>`;
     app.querySelector("#receiptValidation").insertAdjacentElement("afterend", warning);
     app.querySelectorAll(".receipt-item-row").forEach((row, index) => {
+      const kind = document.createElement("select");
+      kind.className = "select receipt-item-kind";
+      kind.setAttribute("aria-label", "Line kind");
+      kind.innerHTML = `<option value="item">Item</option><option value="discount">Savings / discount</option>`;
+      kind.value = receiptDraft?.items?.[index]?.kind || "item";
+      const price = row.querySelector(".receipt-item-price");
+      if (kind.value === "discount") price.removeAttribute("min");
+      row.prepend(kind);
+      kind.addEventListener("change", () => {
+        if (kind.value === "discount") {
+          price.removeAttribute("min");
+          row.querySelector(".receipt-item-category").value = "Other";
+          row.querySelector(".receipt-item-classification").value = "Essentials";
+          row.querySelector(".classification-suggestion").textContent = "Savings / discount reduces the receipt total.";
+        } else {
+          price.min = "0";
+        }
+        refreshReceiptTotals();
+        refreshReceiptOverrideWarning();
+      });
       if (receiptDraft?.items?.[index]?.classificationExplicit) row.dataset.classificationExplicit = "true";
       row.querySelector(".receipt-item-classification").addEventListener("change", () => {
         row.dataset.classificationExplicit = "true";
@@ -1792,6 +1869,7 @@ function bindModalEvents() {
   }
   app.querySelectorAll(".receipt-item-name").forEach((input)=>input.addEventListener("input",()=>{
     const row=input.closest(".receipt-item-row");
+    if(row?.querySelector(".receipt-item-kind")?.value === "discount") return;
     const suggestion=suggestMark(app.querySelector("#receiptMerchant")?.value,input.value,row?.querySelector(".receipt-item-category")?.value);
     if(!row)return;
     row.querySelector(".classification-suggestion").textContent=`Suggestion: ${suggestion.classification||"Unclassified"} / ${categoryLabel(suggestion.category)} · ${suggestion.source} · ${suggestion.confidence}; confirm before saving`;
@@ -1802,6 +1880,7 @@ function bindModalEvents() {
   app.querySelector("#receiptMerchant")?.addEventListener("input",()=>{
     app.querySelectorAll(".receipt-item-name").forEach((input)=>{
       const row=input.closest(".receipt-item-row");
+      if(row.querySelector(".receipt-item-kind")?.value === "discount") return;
       const suggestion=suggestMark(app.querySelector("#receiptMerchant").value,input.value,row.querySelector(".receipt-item-category").value);
       row.querySelector(".classification-suggestion").textContent=`Suggestion: ${suggestion.classification||"Unclassified"} / ${categoryLabel(suggestion.category)} · ${suggestion.source} · ${suggestion.confidence}; confirm before saving`;
       if(suggestion.classification && row.dataset.classificationExplicit !== "true")row.querySelector(".receipt-item-classification").value=suggestion.classification;
@@ -1826,6 +1905,7 @@ function readReceiptDraft() {
       quantity,
       unitPriceCents,
       lineTotalCents:Number.isSafeInteger(quantity)&&quantity>0?quantity*unitPriceCents:0,
+      kind:row.querySelector(".receipt-item-kind").value,
       category:row.querySelector(".receipt-item-category").value,
       classification:row.querySelector(".receipt-item-classification").value,
       classificationExplicit:row.dataset.classificationExplicit === "true",
@@ -1844,6 +1924,7 @@ function refreshReceiptOverrideWarning() {
   const warning = app.querySelector("#receiptOverrideWarning");
   if (!warning) return;
   const overrides = [...app.querySelectorAll(".receipt-item-row")].map((row) => {
+    if (row.querySelector(".receipt-item-kind").value === "discount") return "";
     const name = row.querySelector(".receipt-item-name").value.trim();
     const mark = row.querySelector(".receipt-item-classification").value;
     const suggestion = suggestMark(app.querySelector("#receiptMerchant").value, name, row.querySelector(".receipt-item-category").value);
@@ -1959,8 +2040,8 @@ async function saveReceipt() {
   if(!receipt.merchant.trim()){showToast("Enter the store name.");return;}
   if(!receipt.accountId){showToast("Choose a payment account.");return;}
   if(!receipt.date||Number.isNaN(new Date(`${receipt.date}T12:00:00Z`).getTime())){showToast("Enter a valid receipt date.");return;}
-  if(!receipt.items.length||receipt.items.some(item=>!item.name||!Number.isSafeInteger(item.quantity)||item.quantity<1||!Number.isSafeInteger(item.unitPriceCents)||item.unitPriceCents<0)){
-    showToast("Add at least one valid item with a name, whole-number quantity, and price.");return;
+  if(!receipt.items.length||receipt.items.some(item=>!item.name||!Number.isSafeInteger(item.quantity)||item.quantity<1||!Number.isSafeInteger(item.unitPriceCents)||!Number.isSafeInteger(item.lineTotalCents)||(item.kind==="item"&&item.unitPriceCents<0)||(item.kind==="discount"&&item.unitPriceCents>=0))){
+    showToast("Enter a non-negative item price or a negative savings / discount amount, with a name and whole-number quantity.");return;
   }
   if(!Number.isSafeInteger(receipt.receiptTotalCents)||receipt.receiptTotalCents<=0||itemsTotalCents!==receipt.receiptTotalCents){
     refreshReceiptTotals();
@@ -1977,6 +2058,7 @@ async function saveReceipt() {
   }
   const payload={
     merchant:receipt.merchant.trim(),
+    requestId:receiptSubmissionId,
     date:receipt.date,
     accountId:account.id,
     owner:account.owner,
@@ -1993,8 +2075,8 @@ async function saveReceipt() {
     const response=await fetch("/api/receipts",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
     const result=await response.json();
     if(!response.ok){showToast(result.error||"Could not save this expense.");return;}
-    receiptDraft=null;receiptAttachmentDraft=null;modal="";
-    await loadState();
+    receiptDraft=null;receiptAttachmentDraft=null;receiptSubmissionId=null;modal="";
+    state=result.state;render();
     showToast(`${receipt.items.length} reviewed line item(s) and the expense were saved.`);
   }catch(error){showToast(error.message||"Could not save this expense.");}
 }

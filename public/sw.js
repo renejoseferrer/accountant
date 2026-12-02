@@ -1,10 +1,10 @@
-const CACHE_NAME = "accountant-shell-v6";
+const CACHE_NAME = "accountant-shell-v7";
 const APP_SHELL = [
   "/",
   "/index.html",
-  "/styles.css",
-  "/household-math.js",
-  "/app.js?v=account-fix-20261201",
+  "/styles.css?v=manual-entry-20261202",
+  "/household-math.js?v=manual-entry-20261202",
+  "/app.js?v=manual-entry-20261202",
   "/manifest.webmanifest",
   "/icons/accountant.svg",
   "/icons/accountant-192.png",
