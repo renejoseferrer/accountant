@@ -505,7 +505,7 @@ function loginMarkup() {
     help.textContent = accountantStatusError || (accountantPasscodeStatus === null
       ? "Checking whether an Accountant passcode has been set..."
       : accountantPasscodeStatus
-        ? "Enter the Accountant passcode set by a partner."
+        ? "Enter the Accountant passcode set in Balance Sheet → Accounts."
         : "No Accountant passcode has been set yet. A signed-in partner must set it first under Balance Sheet → Accounts.");
     help.setAttribute("role", "status");
     if (accountantPasscodeStatus === false || accountantStatusError) help.className = "notice";
@@ -594,6 +594,8 @@ function transactionRow(t) {
   const importRemove = t.note === "CSV import" ? `<button type="button" class="table-action" data-action="import-delete" data-transaction-id="${esc(t.id)}">Remove import</button>` : "";
   const manualActions = t.manualTransfer === true
     ? `<button type="button" class="table-action" data-edit-transfer="${esc(t.id)}">Edit</button><button type="button" class="table-action" data-action="transaction-delete" data-transaction-id="${esc(t.id)}">Remove</button>`
+    : t.manual && t.type === "transfer" && t.category === "Debt repayment"
+    ? `<button type="button" class="table-action" data-edit-transaction="${esc(t.id)}">Edit</button><button type="button" class="table-action" data-action="transaction-delete" data-transaction-id="${esc(t.id)}">Remove</button>`
     : t.manual && t.type === "transfer" && t.category === "Investment contribution"
     ? `<button type="button" class="table-action" data-action="transaction-delete" data-transaction-id="${esc(t.id)}">Remove</button>`
     : t.manual && t.type !== "transfer"
@@ -731,7 +733,7 @@ function balanceScreen() {
     <div class="grid stats-grid">${statCard("Assets", cad(m.assets), "Cash + investment accounts", "◫", assetParts)}${statCard("Liquid Assets", cad(m.liquid), "Accessible cash balances", "◉", `${cad(amount(accounts.filter((a) => a.kind === "cash")))} across recorded cash accounts = ${cad(m.liquid)}`)}${statCard("Illiquid Assets", cad(Math.max(0, subtractMoney(m.assets, m.liquid))), "Investments & long-term holdings", "▤", `${cad(m.assets)} − ${cad(m.liquid)} = ${cad(Math.max(0, subtractMoney(m.assets, m.liquid)))}`)}${statCard("Net Worth", cad(m.netWorth), "Assets less all liabilities", "↗", `${cad(m.assets)} − ${cad(m.debt)} = ${cad(m.netWorth)}`)}</div>
     ${sectionCard("Ownership Breakdown", "Personal accounts and the shared household bucket. Joint balances are included once in Combined Household.", `<div class="table-wrap owner-table-wrap"><table class="owner-balance-table mobile-table"><thead><tr>${["Owner","Liquid assets","Investments","Total assets","Liabilities","Net worth"].map((label)=>`<th>${esc(label)}</th>`).join("")}</tr></thead><tbody>${rows}<tr class="household-total"><td data-label="Owner"><strong>Household total</strong></td><td data-label="Liquid assets" class="amount">${cad(amount(accounts.filter((a)=>a.kind==="cash")))}</td><td data-label="Investments" class="amount">${cad(amount(accounts.filter((a)=>a.kind==="investment")))}</td><td data-label="Total assets" class="amount">${cad(m.assets)}</td><td data-label="Liabilities" class="amount">${cad(m.debt)}</td><td data-label="Net worth" class="amount">${cad(m.netWorth)}</td></tr></tbody></table></div>`, `<label class="muted" style="font-size:10px">Shared money in one-person view <strong>${jointShare}%</strong></label><input id="jointShare" type="range" min="0" max="100" value="${jointShare}" style="width:95px;accent-color:#32865a">`)}
     <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Money Health</h2><p>Indicators based on tracked data, with plain explanations.</p></div></div><div class="ratio-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">${ratioCard("Savings Rate", pct(m.savingsRate, 1), "Actual income less expenses", `${cad(subtractMoney(m.income,m.expenses))} ÷ ${cad(m.income)} = ${pct(m.savingsRate,1)}`)}${ratioCard("Debt-to-Income Ratio", pct(m.dti, 1), "Scheduled debt payments ÷ gross", `${cad(m.monthlyDebtPayments)} ÷ ${cad(m.grossMonthly)} = ${pct(m.dti,1)}`)}${ratioCard("Liquidity Ratio / Emergency Runway", `${m.liquidRatio.toFixed(1)} mo`, "Target: 3–6 months", `${cad(m.liquid)} ÷ ${cad(m.essentials)} essential expenses = ${m.liquidRatio.toFixed(1)} months`)}${ratioCard("Debt-to-Asset Ratio", pct(m.debtAsset, 1), "Liabilities ÷ assets", `${cad(m.debt)} ÷ ${cad(m.assets)} = ${pct(m.debtAsset,1)}`)}</div></section></div>
-    ${sectionCard("Accounts", "Account management lives here. Cash accounts are classified liquid; investment holdings are classified illiquid in the account data. Closed accounts with balances remain included until their balances are updated.", `${accountTable(accounts)}<div class="modal-actions">${signedInUser !== "Accountant" ? `<button class="button" data-action="accountant-passcode">Set Accountant passcode</button>` : ""}<button class="button" data-action="start-fresh">Start fresh</button></div>`)}`;
+    ${sectionCard("Accounts", "Account management lives here. Cash accounts are classified liquid; investment holdings are classified illiquid in the account data. Closed accounts with balances remain included until their balances are updated.", `${accountTable(accounts)}<div class="modal-actions"><button class="button" data-action="accountant-passcode">Set Accountant passcode</button><button class="button" data-action="start-fresh">Start fresh</button></div>`)}`;
 }
 function accountTable(accounts) {
   const labels = ["Account", "Institution", "Owner", "Type", "Balance", "Details", "Actions"];
@@ -1091,7 +1093,7 @@ function modalMarkup() {
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Confirm your workspace passcode</h2><p>Enter the workspace passcode to permanently wipe the household data.</p><form id="startFreshForm"><label>Workspace passcode <input class="input" type="password" name="passcode" required autocomplete="current-password"></label><p id="startFreshError" role="alert"></p><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary" type="submit">Wipe household data</button></div></form></section></div>`;
   }
   if (modal === "accountant-passcode") {
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Set Accountant passcode</h2><p>A partner sets this before the Accountant signs in. Setting a new passcode replaces the old one.</p><form id="accountantPasscodeForm"><label>New passcode <input class="input" type="password" name="passcode" minlength="8" maxlength="128" required autocomplete="new-password"></label><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save passcode</button></div></form></section></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Set Accountant passcode</h2><p>A partner sets this before the first Accountant sign-in. A signed-in partner or Accountant can replace it later.</p><form id="accountantPasscodeForm"><label>New passcode <input class="input" type="password" name="passcode" minlength="8" maxlength="128" required autocomplete="new-password"></label><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save passcode</button></div></form></section></div>`;
   }
   if (modal?.type === "message-edit") {
     const message = (state.accountantMessages || []).find((item) => item.id === modal.id);
@@ -1108,7 +1110,7 @@ function modalMarkup() {
   if (modal?.type === "transaction-delete") {
     const transaction = state.transactions.find((item) => item.id === modal.id);
     if (!transaction) return "";
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="deleteTransactionTitle"><div class="modal-head"><div><div class="eyebrow">Remove ledger entry</div><h2 id="deleteTransactionTitle">Remove ${esc(transaction.merchant)}?</h2></div><button type="button" class="modal-close" data-action="modal-close" aria-label="Close">×</button></div><p>This removes the ${cad(transaction.amount)} entry and reverses its recorded account balance changes. Any pay allocation attached to the entry will also be removed.</p><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button type="button" class="button primary" data-action="transaction-delete-confirm">Remove entry</button></div></section></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="deleteTransactionTitle"><div class="modal-head"><div><div class="eyebrow">Remove ledger entry</div><h2 id="deleteTransactionTitle">Remove ${esc(transaction.merchant)}?</h2></div><button type="button" class="modal-close" data-action="modal-close" aria-label="Close">×</button></div><p>${transaction.type === "transfer" && transaction.category === "Debt repayment" ? `This removes the ${cad(transaction.amount)} debt payment and restores that amount to both the cash account and the debt balance.` : `This removes the ${cad(transaction.amount)} entry and reverses its recorded account balance changes. Any pay allocation attached to the entry will also be removed.`}</p><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button type="button" class="button primary" data-action="transaction-delete-confirm">Remove entry</button></div></section></div>`;
   }
   if (modal?.type === "manual-transfer") {
     const transaction = state.transactions.find((item) => item.id === modal.id && item.manualTransfer);
@@ -1540,8 +1542,8 @@ async function handleAction(event) {
     if (!transaction) { showToast("That transaction could not be found."); return; }
     if (action === "transaction-delete") {
       if (!transaction.manual || (transaction.type !== "income" && !transaction.manualTransfer &&
-          !(transaction.type === "transfer" && transaction.category === "Investment contribution"))) {
-        showToast("Only manually entered income or investment contributions can be removed here.");
+          !(transaction.type === "transfer" && ["Investment contribution", "Debt repayment"].includes(transaction.category)))) {
+        showToast("Only supported manually entered records can be removed here.");
         return;
       }
       modal = { type: "transaction-delete", id: transaction.id };
@@ -1555,6 +1557,19 @@ async function handleAction(event) {
         if (!response.ok) { showToast(result.error || "Could not remove transfer."); return; }
         state = result.state; modal = ""; render(); showToast("Transfer removed and both balances restored.");
       } catch (error) { showToast(error.message || "Could not remove transfer."); }
+      return;
+    }
+    if (transaction.manual && transaction.type === "transfer" && transaction.category === "Debt repayment") {
+      const button = event.currentTarget;
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        const response = await fetch(`/api/manual-debt-payments/${encodeURIComponent(transaction.id)}`, { method:"DELETE" });
+        const result = await response.json();
+        if (!response.ok) { showToast(result.error || "Could not remove debt payment."); return; }
+        state = result.state; modal = ""; render(); showToast("Debt payment removed and both balances restored.");
+      } catch (error) { showToast(error.message || "Could not remove debt payment."); }
+      finally { button.disabled = false; }
       return;
     }
     if(transaction?.type==="transfer"&&transaction.category==="Investment contribution"&&transaction.manual){
@@ -1819,6 +1834,12 @@ function bindModalEvents() {
     state = result.state; modal = ""; render(); showToast("Message saved.");
   });
   const manualTransactionForm=app.querySelector("#transactionForm");
+  const editingTransaction = modal?.type === "transaction" ? state.transactions.find((item) => item.id === modal.id) : null;
+  if (manualTransactionForm && editingTransaction?.manual && editingTransaction.type === "transfer" && editingTransaction.category === "Debt repayment") {
+    const type = manualTransactionForm.elements.namedItem("type");
+    [...type.options].filter((option) => option.value !== "debt").forEach((option) => option.remove());
+    if (editingTransaction.sourceAccountId) manualTransactionForm.elements.namedItem("accountId").value = editingTransaction.sourceAccountId;
+  }
   if (manualTransactionForm && !modal?.id) {
     manualTransactionForm.elements.namedItem("type").insertAdjacentHTML("beforeend", `<option value="manual-transfer">Transfer</option>`);
   }
@@ -2252,6 +2273,16 @@ async function saveManualTransaction(event) {
   if(entryType==="debt"&&(!debtAccount||debtAccount.kind!=="liability")){showToast("Choose the debt account being paid.");return;}
   const id=String(data.get("id")||"");
   const existing=state.transactions.find(item=>item.id===id);
+  if (existing?.manual && existing.type === "transfer" && existing.category === "Debt repayment") {
+    const response = await fetch(`/api/manual-debt-payments/${encodeURIComponent(existing.id)}`, {
+      method:"PUT", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({ date:data.get("date"), amount:data.get("amount"), merchant:data.get("merchant"), sourceAccountId:account.id, debtAccountId:debtAccount.id })
+    });
+    const result = await response.json();
+    if (!response.ok) { showToast(result.error || "Could not update debt payment."); return; }
+    state = result.state; modal = ""; render(); showToast("Debt payment updated and balances adjusted.");
+    return;
+  }
   const previousAccount=existing?state.accounts.find(item=>item.name===existing.account&&item.owner===existing.owner):null;
   const previousDebt=existing?.debtAccountId?state.accounts.find(item=>item.id===existing.debtAccountId):null;
   const oldSourceEffect=existing?(existing.type==="income"?existing.amount:existing.type==="expense"?(previousAccount?.kind==="liability"?existing.amount:-existing.amount):existing.category==="Debt repayment"?-existing.amount:0):0;
@@ -2272,7 +2303,7 @@ async function saveManualTransaction(event) {
   if(account.kind==="liability"&&!account.startingBalance&&type==="expense")account.startingBalance=subtractMoney(account.balance,amountValue);
   const suggestion=suggestMark(String(data.get("merchant")).trim(),"",category);
   const classification=entryType==="expense"?String(data.get("classification")||existing?.classification||suggestion.classification||"Wants"):existing?.classification;
-  const updated={...(existing||{}),id:id||`manual-${Date.now()}`,date:String(data.get("date")),merchant:String(data.get("merchant")).trim(),amount:amountValue,category,type,owner:account.owner,account:account.name,status:"Actual",note:"Manual entry",manual:true,isPay:entryType==="income",...(entryType==="income"?{payAllocationCents:allocatePayCents(toCents(amountValue))}:{payAllocationCents:undefined}),...(entryType==="expense"?{classification,classificationSource:suggestion.source,classificationConfidence:suggestion.confidence,classificationConfirmed:existing?.classification===classification?existing.classificationConfirmed:false}:{}),...(entryType==="debt"?{debtAccountId:debtAccount.id}:{})};
+  const updated={...(existing||{}),id:id||`manual-${Date.now()}`,date:String(data.get("date")),merchant:String(data.get("merchant")).trim(),amount:amountValue,category,type,owner:account.owner,account:account.name,status:"Actual",note:"Manual entry",manual:true,isPay:entryType==="income",...(entryType==="income"?{payAllocationCents:allocatePayCents(toCents(amountValue))}:{payAllocationCents:undefined}),...(entryType==="expense"?{classification,classificationSource:suggestion.source,classificationConfidence:suggestion.confidence,classificationConfirmed:existing?.classification===classification?existing.classificationConfirmed:false}:{}),...(entryType==="debt"?{debtAccountId:debtAccount.id,sourceAccountId:account.id}:{})};
   if(existing)state.transactions[state.transactions.indexOf(existing)]=updated;else state.transactions.unshift(updated);
   if(!await persist({classificationChangeReason:"Updated in the manual ledger form"}))return;
   modal="";render();showToast("Ledger entry and account balance saved.");

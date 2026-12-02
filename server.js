@@ -439,8 +439,16 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         writeData(state, true);
         return send(res, 200, { state: publicState(normalizeMoneyState(JSON.parse(JSON.stringify(state)))) });
       }
+      if (url.pathname.startsWith("/api/manual-debt-payments/") && ["PUT", "DELETE"].includes(req.method)) {
+        const id = decodeURIComponent(url.pathname.slice("/api/manual-debt-payments/".length));
+        if (!id) return send(res, 400, { error: "Choose a debt payment." });
+        const input = req.method === "DELETE" ? null : await body(req);
+        const state = readData(true);
+        Workspace.saveManualDebtPayment(state, input, id, req.method === "DELETE");
+        writeData(state, true);
+        return send(res, 200, { state: publicState(normalizeMoneyState(JSON.parse(JSON.stringify(state)))) });
+      }
       if (req.method === "POST" && url.pathname === "/api/accountant/passcode") {
-        if (user === "Accountant") return send(res, 403, { error: "A signed-in partner must set the Accountant passcode." });
         const input = await body(req);
         if (process.env.NODE_ENV === "production" && !process.env.DEMO_PASSCODE) {
           return send(res, 503, { error: "The workspace owner needs to configure DEMO_PASSCODE on the server." });
@@ -448,9 +456,9 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         if (input.passcode === (process.env.DEMO_PASSCODE || "1234")) {
           return send(res, 400, { error: "The Accountant passcode must be different from the workspace passcode." });
         }
-        const state = readData();
+        const state = readData(true);
         Workspace.setAccountantPasscode(state, input.passcode);
-        writeData(state);
+        writeData(state, true);
         return send(res, 200, { ok: true });
       }
       if (req.method === "DELETE" && url.pathname.startsWith("/api/accounts/")) {
