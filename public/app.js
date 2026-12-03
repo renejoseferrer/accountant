@@ -409,12 +409,14 @@ function classificationFlags(item) {
   const flags = [];
   const name = item.name || item.merchant;
   const itemText = normalizeClassText(name);
-  if (item.classification === "Essentials" &&
+  const receiptCharge = Boolean(item.receiptId) && HouseholdMath.isReceiptCharge(item);
+  if (!receiptCharge && item.classification === "Essentials" &&
       (/^(dining|eating out|entertainment|shopping|subscriptions|other)$/.test(normalizeClassText(item.category)) ||
         /\b(candy|chocolate|soda|pop|chips|cookies|cake|ice cream|beer|wine|alcohol|treat|snack|dessert|toy|game|movie|entertainment|makeup|luxury)\b/.test(itemText))) {
     flags.push("This looks optional, but it is marked Essentials. Confirm the need or move it to Wants.");
   }
-  const prior = allClassificationItems().find((candidate) => candidate !== item &&
+  const prior = !receiptCharge && allClassificationItems().find((candidate) => candidate !== item &&
+    !(candidate.receiptId && HouseholdMath.isReceiptCharge(candidate)) &&
     candidate.transactionId !== item.transactionId && normalizeClassText(candidate.name) === itemText &&
     Math.abs((new Date(`${item.date}T12:00:00Z`) - new Date(`${candidate.date}T12:00:00Z`)) / 86400000) <= 7);
   if (prior) flags.push(`A similar item was bought within 7 days (on ${prior.date}).`);
@@ -424,7 +426,8 @@ function classificationFlags(item) {
     const days = dayDiff(stock.expiryDate);
     if (days >= 0 && days <= 3) flags.push(`${stock.name} already at home expires within 3 days (${stock.expiryDate}).`);
   }
-  const prices = allClassificationItems().filter((candidate) => candidate.transactionId !== item.transactionId &&
+  const prices = receiptCharge ? [] : allClassificationItems().filter((candidate) => candidate.transactionId !== item.transactionId &&
+    !(candidate.receiptId && HouseholdMath.isReceiptCharge(candidate)) &&
     normalizeClassText(candidate.name) === itemText && candidate.amountCents > 0).map((candidate) => candidate.amountCents);
   if (prices.length) {
     const usual = Math.round(prices.reduce((sum, value) => sum + value, 0) / prices.length);
@@ -917,7 +920,7 @@ function babyStepsScreen(subpage = "expenses") {
   const receiptMarkup=filteredReceipts.length?filteredReceipts.map((receipt)=>{
     const agreement=expenseAgreement(receipt);
     const status=agreement.status==="matched"?`<span class="pill green">${esc(agreement.label)}</span>`:agreement.status==="needs review"?`<span class="pill amber">Needs review</span>`:`<span class="pill">Waiting for a bank match</span>`;
-    const items=(receipt.items||[]).map((item,index)=>{const entry={...item,name:item.name,merchant:receipt.merchant,date:receipt.date,transactionId:receipt.expenseTransactionId,index,amountCents:receiptItemCents(item)};const flags=classificationFlags(entry);return `<li><span><strong>${esc(item.name)}</strong> · ${Number(item.quantity||1)} × ${cad(fromCents(Number(item.unitPriceCents??receiptItemCents(item))))} · ${esc(categoryLabel(item.category||item.bucket||"Uncategorized"))} · <span class="pill">${esc(markLabel(item.classification))}</span>${flags.map((reason)=>`<small class="classification-flag">${esc(reason)}</small>`).join("")}</span><strong>${cad(fromCents(receiptItemCents(item)))}</strong></li>`;}).join("");
+    const items=(receipt.items||[]).map((item,index)=>{const entry={...item,name:item.name,merchant:receipt.merchant,date:receipt.date,receiptId:receipt.id,transactionId:receipt.expenseTransactionId,index,amountCents:receiptItemCents(item)};const flags=classificationFlags(entry);return `<li><span><strong>${esc(item.name)}</strong> · ${Number(item.quantity||1)} × ${cad(fromCents(Number(item.unitPriceCents??receiptItemCents(item))))} · ${esc(categoryLabel(item.category||item.bucket||"Uncategorized"))} · <span class="pill">${esc(markLabel(item.classification))}</span>${flags.map((reason)=>`<small class="classification-flag">${esc(reason)}</small>`).join("")}</span><strong>${cad(fromCents(receiptItemCents(item)))}</strong></li>`;}).join("");
     return `<article class="receipt-card"><div class="receipt-card-head"><div><strong>${esc(receipt.merchant)}</strong><div class="muted">${dateLabel(receipt.date)} · ${esc(displayName(receipt.owner||"Household"))} · ${esc(state.accounts.find((account)=>account.id===receipt.accountId)?.name||"Payment account")}</div></div>${status}</div><ul class="receipt-item-list">${items}</ul><div class="receipt-card-total"><strong>Receipt total ${cad(fromCents(agreement.receiptCents))}</strong>${agreementMarkup(receipt)}</div><div class="receipt-card-actions"><button type="button" class="button small" data-view-receipt="${esc(receipt.id)}">View expense details</button>${receipt.hasAttachment?`<a class="button small" href="/api/receipts/${encodeURIComponent(receipt.id)}/file" target="_blank" rel="noopener">Open original ${receipt.attachmentType==="application/pdf"?"PDF":"photo"}</a>`:'<span class="muted">No receipt file attached</span>'}</div></article>`;
   }).join(""):`<div class="empty-state">${receipts.length?"No saved expenses match your search.":"No itemized expenses yet. Add one by hand or upload a receipt photo."}</div>`;
   const taxReceipts = (state.taxDeductions || []).filter((item) => relevantOwner(item.owner) > 0);

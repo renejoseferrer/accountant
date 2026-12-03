@@ -61,6 +61,7 @@ Expected paydays and bills remain separate from actual balances. The app include
 - Add received pay in Budgeting or Smart Ledger. Salary/paycheque entries are assigned to Needs, Wants, Debt Repayment, Savings, and Investments using the configured budget shares; allocations are stored as integer cents and displayed in the ledger.
 - Edit category allocations from Budgeting. Each group must total 100%; covering an overage previews the source and resulting planned amounts, prefers the same share, and records the confirmed change without increasing the total plan.
 - When a receipt item is marked against a high-confidence needs/wants suggestion, confirm the exception before saving; the selected mark and the reason are recorded in Changes by your accountant.
+- Tax, deposits, recycling and environmental fees, bag fees, and negative savings lines are excluded from optional-item, repeat-purchase, and unusual-price flags. Their recorded amounts and marks remain unchanged.
 - Credit Score is a history and planning view, not a bureau connection. Its estimate is explicitly labeled unofficial; recorded scores can be entered manually.
 - Add investment contributions from Investments. Each is a neutral account-to-account transfer shown in Smart Ledger and Budgeting, not a household expense.
 - Smart Ledger can record, edit, and remove neutral manual transfers between distinct open cash or investment accounts. Debt payments use the separate debt-payment entry.

@@ -43,6 +43,14 @@
     return Number.isSafeInteger(cents) ? cents : toCents(record?.[key]);
   }
 
+  function isReceiptCharge(item) {
+    const name = String(item?.name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ");
+    const amount = Number.isSafeInteger(item?.lineTotalCents) ? item.lineTotalCents : centsFor(item, "amount");
+    return /\b(gst|hst|pst|qst|tax|taxes|deposits?|recycling|environmental)\b/.test(name) ||
+      (/\bbags?\b/.test(name) && /\b(fees?|charges?)\b/.test(name)) ||
+      (amount < 0 && (item?.kind === "discount" || /\b(savings?|discounts?)\b/.test(name)));
+  }
+
   function roundDivision(numerator, denominator) {
     const sign = numerator < 0 ? -1 : 1;
     return sign * Math.floor((Math.abs(numerator) + Math.floor(denominator / 2)) / denominator);
@@ -284,6 +292,7 @@
     centsFor,
     fixedDecimal,
     isNonNegativeDecimal,
+    isReceiptCharge,
     shareCents,
     splitShares,
     transactionCategoryCents,
