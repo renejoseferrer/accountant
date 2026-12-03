@@ -7,10 +7,10 @@ A two-person Canadian household finance dashboard with a responsive website and 
 1. Install Node.js 20 or newer.
 2. From this folder, run `npm start`.
 3. Open `http://localhost:3000`.
-4. Choose Partner A or Partner B and use the local demo passcode `1234`.
+4. Choose Partner A or Partner B and use the local default passcode `1234`.
 5. Run `npm test` for cent-accuracy, household-view, debt, and sorting checks; run `npm run build` for syntax checks.
 
-The local server stores changes in `.local-data/household.json` and starts new workspaces from the empty `data/household.json` seed. Local data and the demo passcode are for demonstration only.
+The local server stores changes in `.local-data/household.json` and starts new workspaces from the empty `data/household.json` seed. Local data and the default passcode are for local development only.
 
 ## Deploy on Vercel
 
@@ -28,7 +28,7 @@ Vercel Functions are stateless, so the deployed app stores household state in Ne
 
 The database connection string is used only by the Vercel Function, and writes use a version check to reduce concurrent updates. Use separate Neon branches or projects for preview deployments if you do not want them sharing household data.
 
-The Vercel demo supports CSV imports and the rest of the shared household workflows. Plaid bank linking is intentionally disabled in the Vercel adapter until its access tokens can be stored securely in a persistent server-side connection table. Do not enter real financial or identity information in this demo.
+The Vercel deployment supports CSV imports and the rest of the shared household workflows. Plaid bank linking is intentionally disabled in the Vercel adapter until its access tokens can be stored securely in a persistent server-side connection table. Secure and configure your deployment before entering financial or identity information.
 
 ## Install on phones
 
@@ -79,5 +79,5 @@ Expected paydays and bills remain separate from actual balances. The app include
 
 - The Debt Snowball screen sorts accounts and personal loans from smallest to largest by default, shows minimum payments and balance progress, and lets you record a monthly extra amount or choose another sort.
 - Baby Steps progress uses a $1,000 starter cushion, non-mortgage debt balances, and a three-month essential-spending estimate. The household’s savings and investment buckets show how the 15/15 portions relate to the stages; this is an educational guide.
-- Add or edit accounts and private loans from the Balance Sheet or Debt Snowball screen. Add/edit paydays and bills from Cash Flow, and enter or edit actual income, spending, and debt payments in the Smart Ledger. “Clear demo data” removes only the built-in sample records and keeps manual entries and saved grocery receipts.
+- Add or edit accounts and private loans from the Balance Sheet or Debt Snowball screen. Add/edit paydays and bills from Cash Flow, and enter or edit actual income, spending, and debt payments in the Smart Ledger. Clearing built-in sample data removes only sample records and keeps manual entries and saved grocery receipts.
 - Receipt OCR is performed in the browser using Tesseract.js; receipt images are not uploaded. The OCR library/engine requires internet access. Check the detected store, date, tax, line items, amounts, and budget buckets before saving. Only the reviewed receipt details are stored with household data.

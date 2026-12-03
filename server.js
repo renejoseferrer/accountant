@@ -400,7 +400,7 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
       const { partner, passcode } = await body(req);
       const expectedPasscode = process.env.DEMO_PASSCODE || "1234";
       if (process.env.NODE_ENV === "production" && !process.env.DEMO_PASSCODE) {
-        return send(res, 503, { error: "The workspace owner needs to configure DEMO_PASSCODE on the server." });
+        return send(res, 503, { error: "The workspace owner needs to configure the workspace passcode on the server." });
       }
       const valid = partner === "Accountant"
         ? passcode !== expectedPasscode && Workspace.verifyAccountantPasscode(readData(), passcode)
@@ -451,7 +451,7 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
       if (req.method === "POST" && url.pathname === "/api/accountant/passcode") {
         const input = await body(req);
         if (process.env.NODE_ENV === "production" && !process.env.DEMO_PASSCODE) {
-          return send(res, 503, { error: "The workspace owner needs to configure DEMO_PASSCODE on the server." });
+          return send(res, 503, { error: "The workspace owner needs to configure the workspace passcode on the server." });
         }
         if (input.passcode === (process.env.DEMO_PASSCODE || "1234")) {
           return send(res, 400, { error: "The Accountant passcode must be different from the workspace passcode." });
@@ -472,7 +472,7 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
       if (req.method === "POST" && url.pathname === "/api/start-fresh") {
         const { passcode } = await body(req);
         if (process.env.NODE_ENV === "production" && !process.env.DEMO_PASSCODE) {
-          return send(res, 503, { error: "The workspace owner needs to configure DEMO_PASSCODE on the server." });
+          return send(res, 503, { error: "The workspace owner needs to configure the workspace passcode on the server." });
         }
         const expected = Buffer.from(process.env.DEMO_PASSCODE || "1234");
         const supplied = Buffer.from(typeof passcode === "string" ? passcode : "");
