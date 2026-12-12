@@ -511,9 +511,6 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         const state = readData(true);
         if (segments[0] === "proposals" && segments.length === 1 && req.method === "POST") AccountantWorkflows.postProposal(state, input, user);
         else if (segments[0] === "proposals" && segments.length === 3 && req.method === "POST") AccountantWorkflows.decideProposal(state, decodeURIComponent(segments[1]), segments[2], user);
-        else if (segments[0] === "questions" && segments.length === 1 && req.method === "POST") AccountantWorkflows.postQuestion(state, input, user);
-        else if (segments[0] === "questions" && segments[1] === "answer" && segments.length === 2 && req.method === "POST") AccountantWorkflows.answerQuestion(state, input, user);
-        else if (segments[0] === "rules" && segments.length === 2 && req.method === "DELETE") AccountantWorkflows.removeRule(state, decodeURIComponent(segments[1]), user);
         else return send(res, 404, { error: "Accountant action not found." });
         writeData(state, true);
         return send(res, 200, { state: publicState(normalizeMoneyState(JSON.parse(JSON.stringify(state)))) });

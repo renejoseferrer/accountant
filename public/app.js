@@ -533,31 +533,6 @@ function classificationReviewMarkup() {
   const rows = pending.map((item, index) => `<label class="classification-review-row"><input type="checkbox" class="classification-select" data-transaction-id="${esc(item.transactionId)}" ${item.index === null ? "" : `data-item-index="${item.index}"`}><span><strong>${esc(item.name)}</strong><small>${esc(item.merchant)} · ${categoryLabel(item.category)} · ${cad(fromCents(item.amountCents))} · Suggestion: ${markLabel(item.classification)} (${esc(item.classificationSource || "review")})</small></span></label>`).join("");
   return sectionCard("Classification review", "Confirm suggestions, or select several items and apply a shared category and/or mark.", `${pending.length ? `<div class="classification-review-list">${rows}</div><div class="classification-bulk"><select class="select" id="bulkCategory"><option value="">Keep category</option>${classifyCategories.map((item) => `<option value="${esc(item)}">${esc(categoryLabel(item))}</option>`).join("")}</select><select class="select" id="bulkMark"><option value="">Keep mark</option><option>Essentials</option><option>Wants</option></select><input class="input" id="bulkReason" placeholder="Reason for changes" value="Confirmed classification suggestion"><button type="button" class="button primary" data-action="classification-bulk">Apply to selected</button></div>` : `<div class="empty-state">No items are waiting for classification review.</div>`}`);
 }
-function pendingQuestions() {
-  const posted = state.accountantQuestions || [];
-  const automatic = allClassificationItems().filter((item) => item.transactionId && item.kind !== "discount" &&
-    state.transactions.some((entry) => entry.id === item.transactionId)).flatMap((item) => {
-    const questions = [];
-    if (needsClassificationReview(item)) questions.push({ transactionId:item.transactionId, index:item.index, field:"classification",
-      text:`Is ${item.name || item.merchant} a need or a want?`, automatic:true });
-    if (!classifyCategories.includes(item.category) || (item.category === "Other" && item.categoryConfirmed !== true &&
-        (item.categoryNeedsReview === true || item.classificationConfidence === "low" || item.classificationSource === "needs owner review"))) {
-      questions.push({ transactionId:item.transactionId, index:item.index, field:"category",
-        text:`Which category fits ${item.name || item.merchant}?`, automatic:true });
-    }
-    return questions;
-  }).filter((item) => !posted.some((question) => question.transactionId === item.transactionId &&
-    question.index === item.index && question.field === item.field));
-  return [...posted, ...automatic];
-}
-function questionCardsMarkup() {
-  const questions = pendingQuestions();
-  return `<h3>Questions (${questions.length})</h3>${questions.map((question) => {
-    const options = question.field === "category" ? classifyCategories : ["Essentials", "Wants"];
-    const payload = { id: question.id, transactionId: question.transactionId, index: question.index, field: question.field };
-    return `<article class="flag-card"><div><strong>${esc(question.text)}</strong><small>${question.createdAt ? `${householdTimestampLabel(question.createdAt)} · ${esc(displayName(question.author))}` : "Classification needs review"}</small>${signedInUser !== "Accountant" ? `<form class="accountant-answer-form" data-question="${esc(JSON.stringify(payload))}"><label>Answer <select class="select" name="answer"><option value="">Choose an answer</option>${options.map((option) => `<option value="${esc(option)}">${esc(option === "Essentials" ? "Needs" : categoryLabel(option))}</option>`).join("")}</select></label><label>Or type your answer <input class="input" name="freeAnswer" maxlength="1000" placeholder="${question.field === "classification" ? "Needs, Wants, or an explanation" : "Category name or an explanation"}"></label><small>For a longer explanation, also choose an answer so future expenses can be sorted.</small><button class="button small primary">Answer and save rule</button></form>` : ""}</div></article>`;
-  }).join("") || `<div class="empty-state">No unanswered questions.</div>`}`;
-}
 function proposalChangeLabel(proposal) {
   const change = proposal.change || {};
   if (change.kind === "bill") {
@@ -582,10 +557,9 @@ function accountantMessagesMarkup() {
   const options = allClassificationItems().filter((item) => item.amountCents > 0).map((item) =>
     `<option value="${esc(JSON.stringify({ transactionId: item.transactionId, index: item.index }))}">${esc(item.merchant)} · ${esc(item.name)} · ${cad(fromCents(item.amountCents))}</option>`).join("");
   return sectionCard("Accountant Messages", "Notes and follow-ups from your accountant.", `
-    ${signedInUser === "Accountant" ? `<div class="modal-actions"><button class="button small" data-action="message-add">+ Post message</button><button class="button small" data-action="proposal-add">+ Propose change</button><button class="button small" data-action="question-add">+ Ask question</button></div>` : ""}
+    ${signedInUser === "Accountant" ? `<div class="modal-actions"><button class="button small" data-action="message-add">+ Post message</button><button class="button small" data-action="proposal-add">+ Propose change</button></div>` : ""}
     <button class="button small" data-action="copy-accountant-summary">Copy summary for your accountant</button>
     <h3>Proposals</h3>${(state.accountantProposals || []).map((proposal) => `<article class="flag-card"><div><strong>${esc(proposal.description)}</strong><small>${householdTimestampLabel(proposal.createdAt)} · ${esc(displayName(proposal.author))}</small><p>${esc(proposalChangeLabel(proposal))}</p></div>${signedInUser !== "Accountant" ? `<div class="flag-action"><button class="button small primary" data-action="proposal-approve" data-id="${esc(proposal.id)}">Approve</button><button class="button small" data-action="proposal-decline" data-id="${esc(proposal.id)}">Decline</button></div>` : ""}</article>`).join("") || `<div class="empty-state">No proposals awaiting a decision.</div>`}
-    ${questionCardsMarkup()}
     <h3>Messages</h3>
     ${messages.map((message) => {
       const transaction = state.transactions.find((item) => item.id === message.transactionId);
@@ -1083,7 +1057,6 @@ function accountantSummary() {
         ...inferred.map((item) => `- ${item.date}: estimated payday`)
       ] : ["- None recorded"]),
       `Debt-free projection: ${projection.months === 0 ? "Debt-free today" : projection.months ? projectedMonth(projection.months) : "Not available"}`,
-      `Unanswered questions: ${pendingQuestions().length}`,
       `Unmatched receipts: ${(state.groceryReceipts || []).filter((item) => item.matched !== true).length}`
     ];
     return lines.join("\n");
@@ -1452,7 +1425,6 @@ function settingsScreen() {
     ${sectionCard("Household names", `${esc(state.household)} · ${esc(displayName("Partner A"))} · ${esc(displayName("Partner B"))}`, `<button class="button" data-action="profile-names">Edit names</button>`)}
     ${sectionCard("Budget shares", "The five shares must add up to 100%.", `<p>${esc(budgetSplitLabel())}</p><button class="button" data-action="budget">Edit budget shares</button>`)}
     ${sectionCard("Passcodes", "The shared workspace and Accountant use separate passcodes.", `<div class="modal-actions"><button class="button" data-action="workspace-passcode">Change workspace passcode</button><button class="button" data-action="accountant-passcode">Set or change Accountant passcode</button></div>`)}
-    ${sectionCard("Answer rules", "Rules apply to future expenses with the same store and description.", `<div class="metric-list">${(state.accountantAnswerRules || []).map((rule) => `<div class="metric-row"><span><strong>${esc(rule.merchant)}${rule.description ? ` · ${esc(rule.description)}` : ""}</strong><small>${rule.field === "category" ? "Category" : "Needs / Wants"}: ${esc(rule.value)}${rule.note ? ` · ${esc(rule.note)}` : ""}</small></span><button class="button small" data-action="answer-rule-remove" data-id="${esc(rule.id)}">Remove</button></div>`).join("") || `<div class="empty-state">No answer rules saved yet.</div>`}</div>`)}
     ${sectionCard("Your records", "Download a complete copy, restore a complete copy, or permanently clear the book.", `<div class="modal-actions"><button class="button" data-action="download-archive">Download everything</button><label class="button">Restore from a download <input id="restoreFile" type="file" accept=".zip,application/zip" hidden></label><button class="button" data-action="start-fresh">Start fresh</button></div><p id="restoreStatus" role="status"></p>`)}`;
 }
 function pageMarkup() {
@@ -1512,10 +1484,6 @@ function pageMarkup() {
 function modalMarkup() {
   if (modal === "proposal-add") {
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Propose a change</h2><p>A partner must approve before anything changes.</p><form id="proposalForm"><label>Description <textarea class="input" name="description" maxlength="1000" required></textarea></label><label>Change <select class="select" name="kind" id="proposalKind"><option value="classification">Move item between Needs and Wants</option><option value="category">Change expense category</option><option value="receipt-match">Mark receipt matched</option><option value="bill">Add repeating bill</option><option value="expense-amount">Correct expense amount</option><option value="expense-date">Correct expense date</option></select></label><div id="proposalFields"></div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Post proposal</button></div></form></section></div>`;
-  }
-  if (modal === "question-add") {
-    const items = allClassificationItems().filter((item) => item.transactionId && state.transactions.some((entry) => entry.id === item.transactionId));
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Ask a question</h2><form id="accountantQuestionForm"><label>Question <textarea class="input" name="text" maxlength="1000" required></textarea></label><label>Expense item <select class="select" name="target" required><option value="">Choose an expense item</option>${items.map((item) => `<option value="${esc(JSON.stringify({transactionId:item.transactionId,index:item.index}))}">${esc(item.merchant)} · ${esc(item.name)} · ${esc(item.date)}</option>`).join("")}</select></label><label>Answer type <select class="select" name="field"><option value="classification">Needs or Wants</option><option value="category">Expense category</option></select></label><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Post question</button></div></form></section></div>`;
   }
   if (modal?.type === "restore-confirm") {
     const counts = (item) => `${item.records} records · ${item.accounts} accounts · ${item.receipts} receipts`;
@@ -1778,19 +1746,6 @@ function bindGlobalEvents() {
 }
 function bindPageEvents() {
   const page=app.querySelector("#pageContent");
-  page.querySelectorAll(".accountant-answer-form").forEach((form) => form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const data = new FormData(form);
-    const answer = String(data.get("freeAnswer") || "").trim();
-    const choice = String(data.get("answer") || "");
-    try {
-      const question = JSON.parse(form.dataset.question);
-      const response = await fetch("/api/accountant-workflows/questions/answer", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ ...question, answer, choice }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not answer the question.");
-      state = result.state; render(); showToast("Answer saved and a future sorting rule added.");
-    } catch (error) { showToast(error.message || "Could not answer the question."); }
-  }));
   page.querySelector("#restoreFile")?.addEventListener("change", async (event) => {
     const input = event.currentTarget;
     const file = input.files?.[0];
@@ -1912,18 +1867,17 @@ async function handleAction(event) {
     } catch (error) { showToast(error.message || "Could not copy the summary."); }
     return;
   }
-  if (action === "proposal-add" || action === "question-add") { modal = action; render(); return; }
-  if (action === "proposal-approve" || action === "proposal-decline" || action === "answer-rule-remove") {
+  if (action === "proposal-add") { modal = action; render(); return; }
+  if (action === "proposal-approve" || action === "proposal-decline") {
     const button = event.currentTarget;
     const id = button.dataset.id;
-    const isRule = action === "answer-rule-remove";
-    const path = isRule ? `rules/${encodeURIComponent(id)}` : `proposals/${encodeURIComponent(id)}/${action === "proposal-approve" ? "approve" : "decline"}`;
+    const path = `proposals/${encodeURIComponent(id)}/${action === "proposal-approve" ? "approve" : "decline"}`;
     button.disabled = true;
     try {
-      const response = await fetch(`/api/accountant-workflows/${path}`, { method: isRule ? "DELETE" : "POST", headers:{"Content-Type":"application/json"}, ...(isRule ? {} : {body:"{}"}) });
+      const response = await fetch(`/api/accountant-workflows/${path}`, { method:"POST", headers:{"Content-Type":"application/json"}, body:"{}" });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not complete the accountant action.");
-      state = result.state; render(); showToast(isRule ? "Rule removed." : action === "proposal-approve" ? "Proposal approved and applied." : "Proposal declined.");
+      state = result.state; render(); showToast(action === "proposal-approve" ? "Proposal approved and applied." : "Proposal declined.");
     } catch (error) { button.disabled = false; showToast(error.message || "Could not complete the accountant action."); }
     return;
   }
@@ -2401,21 +2355,6 @@ function bindModalEvents() {
       finally { button.disabled = false; }
     });
   }
-  app.querySelector("#accountantQuestionForm")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    const button = form.querySelector("button.primary");
-    button.disabled = true;
-    try {
-      const target = JSON.parse(String(data.get("target")));
-      const response = await fetch("/api/accountant-workflows/questions", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ ...target, text:data.get("text"), field:data.get("field") }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not post the question.");
-      state = result.state; modal = ""; render(); showToast("Question posted.");
-    } catch (error) { showToast(error.message || "Could not post the question."); }
-    finally { button.disabled = false; }
-  });
   if (signedInUser === "Accountant") {
     if (modal === "transaction") addAccountantOwnerChoice(app.querySelector("#transactionForm"), ["select[name='accountId']", "select[name='debtAccountId']"]);
     if (modal?.type === "manual-transfer" && !modal.id) addAccountantOwnerChoice(app.querySelector("#manualTransferForm"), ["select[name='sourceAccountId']"]);
