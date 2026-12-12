@@ -9,6 +9,7 @@ const Classification = require("./lib/classification.cjs");
 const Workspace = require("./lib/workspace.cjs");
 const ArchiveExport = require("./lib/archive-export.cjs");
 const Backup = require("./lib/backup.cjs");
+const AccountantWorkflows = require("./lib/accountant-workflows.cjs");
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -491,18 +492,31 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
       }
       if (url.pathname === "/api/accountant-messages" && req.method === "POST") {
         const input = await body(req);
-        const state = readData();
+        const state = readData(true);
         Workspace.saveMessage(state, input, user);
-        writeData(state);
-        return send(res, 201, { state: publicState(state) });
+        writeData(state, true);
+        return send(res, 201, { state: publicState(normalizeMoneyState(JSON.parse(JSON.stringify(state)))) });
       }
       if (url.pathname.startsWith("/api/accountant-messages/") && ["PATCH", "DELETE"].includes(req.method)) {
         const id = decodeURIComponent(url.pathname.slice("/api/accountant-messages/".length));
-        const state = readData();
-        if (req.method === "DELETE") Workspace.deleteMessage(state, id);
+        const state = readData(true);
+        if (req.method === "DELETE") Workspace.deleteMessage(state, id, user);
         else Workspace.saveMessage(state, await body(req), user, id);
-        writeData(state);
-        return send(res, 200, { state: publicState(state) });
+        writeData(state, true);
+        return send(res, 200, { state: publicState(normalizeMoneyState(JSON.parse(JSON.stringify(state)))) });
+      }
+      if (url.pathname.startsWith("/api/accountant-workflows/") && ["POST", "DELETE"].includes(req.method)) {
+        const segments = url.pathname.slice("/api/accountant-workflows/".length).split("/");
+        const input = req.method === "POST" ? await body(req) : {};
+        const state = readData(true);
+        if (segments[0] === "proposals" && segments.length === 1 && req.method === "POST") AccountantWorkflows.postProposal(state, input, user);
+        else if (segments[0] === "proposals" && segments.length === 3 && req.method === "POST") AccountantWorkflows.decideProposal(state, decodeURIComponent(segments[1]), segments[2], user);
+        else if (segments[0] === "questions" && segments.length === 1 && req.method === "POST") AccountantWorkflows.postQuestion(state, input, user);
+        else if (segments[0] === "questions" && segments[1] === "answer" && segments.length === 2 && req.method === "POST") AccountantWorkflows.answerQuestion(state, input, user);
+        else if (segments[0] === "rules" && segments.length === 2 && req.method === "DELETE") AccountantWorkflows.removeRule(state, decodeURIComponent(segments[1]), user);
+        else return send(res, 404, { error: "Accountant action not found." });
+        writeData(state, true);
+        return send(res, 200, { state: publicState(normalizeMoneyState(JSON.parse(JSON.stringify(state)))) });
       }
       if (url.pathname === "/api/accountant-flags" && req.method === "PUT") {
         const input = await body(req);
@@ -645,6 +659,7 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
             classificationConfidence: item.classificationConfidence,
             classificationSource: item.classificationSource,
             classificationConfirmed: item.classificationConfirmed,
+            categoryConfirmed: item.categoryConfirmed,
             kind: item.kind,
             amount: item.lineTotalCents / 100,
             amountCents: item.lineTotalCents
@@ -1045,6 +1060,12 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         for (const transaction of fresh) {
           const rule = state.merchantRules.find((candidate) => transaction.merchant.toLowerCase().includes(candidate.merchant.toLowerCase()));
           if (rule && transaction.type === "expense") transaction.category = rule.category;
+          const answerRule = Classification.answerRules(state, transaction.merchant);
+          if (transaction.type === "expense" && answerRule.category) { transaction.category = answerRule.category; transaction.categoryConfirmed = true; }
+          if (transaction.type === "expense" && answerRule.classification) Object.assign(transaction, {
+            classification: answerRule.classification, classificationConfidence: "high",
+            classificationSource: "answer rule", classificationConfirmed: true
+          });
           const importedAccount = state.accounts.find((candidate) =>
             candidate.owner === transaction.owner &&
             (candidate.name.toLowerCase() === transaction.account.toLowerCase() || candidate.last4 === transaction.last4)
