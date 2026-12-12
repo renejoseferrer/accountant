@@ -254,15 +254,24 @@ function visibleTransactions() {
   }));
 }
 function amount(accounts) { return sumMoney(accounts.map((account) => account.shownBalance)); }
+function isRetailFinancing(account) {
+  return /\bfairstone\b/i.test(`${account.name || ""} ${account.institution || ""}`);
+}
 function minimumPaymentInfo(account) {
   if(account.noMinimumPayment===true)return {amountCents:0,estimated:false,missing:false,noMinimum:true};
-  const entered=account.minimumPayment!==undefined&&account.minimumPayment!==null&&account.minimumPayment!==""?account.minimumPayment:
-    account.monthlyPayment!==undefined&&account.monthlyPayment!==null&&account.monthlyPayment!==""?account.monthlyPayment:null;
-  if(entered!==null)return {amountCents:toCents(entered),estimated:false,missing:false,noMinimum:false};
+  const card=/credit card/i.test(account.accountType||"")&&!isRetailFinancing(account);
+  const entered=[account.minimumPayment,account.monthlyPayment].find((value)=>value!==undefined&&value!==null&&value!=="");
+  if(entered!==undefined&&Number(entered)>0)return {amountCents:toCents(entered),estimated:false,missing:false,noMinimum:false};
   const balanceCents=Math.max(0,amountCents(account,"balance"));
-  if(/credit card/i.test(account.accountType||"")&&balanceCents>0){
+  if(card&&balanceCents>0){
     const rate=HouseholdMath.toBasisPoints(account.apr||"0");
+    const statementCents=account.statementBalance==null?balanceCents:toCents(account.statementBalance);
     const monthlyInterest=roundedDivision(balanceCents*rate,120000);
+    const billedInterest=account.statementInterest==null?monthlyInterest:toCents(account.statementInterest);
+    const fees=account.statementFees==null?0:toCents(account.statementFees);
+    const issuer=`${account.name||""} ${account.institution||""}`;
+    if(/\brogers\b/i.test(issuer))return {amountCents:Math.max(toCents(10)+billedInterest+fees,roundedDivision(statementCents*2,100)),estimated:true,missing:false,noMinimum:false};
+    if(/\b(pc\s*(financial|mastercard|money)|president'?s choice)\b/i.test(issuer))return {amountCents:Math.max(toCents(10),roundedDivision(statementCents*22,1000),billedInterest+fees+toCents(1)),estimated:true,missing:false,noMinimum:false};
     const onePercent=roundedDivision(balanceCents,100);
     const twoPercent=roundedDivision(balanceCents*2,100);
     return {amountCents:Math.max(monthlyInterest+onePercent,twoPercent,toCents(10)),estimated:true,missing:false,noMinimum:false};
@@ -780,7 +789,7 @@ function upcomingObligations() {
       date=monthlyDateForDay(year,month,dueDay);
     }
     const minimum=minimumPaymentInfo(debt);
-    if(date<=today||dayDiff(date)<=30)due.push({date,name:debt.name,amount:fromCents(minimum.amountCents),estimated:minimum.estimated,noMinimum:minimum.noMinimum,owner:debt.owner,accountId:debt.paidFromAccountId,kind:"debt",method:debt.paymentMethod,paid:debtPaymentRecorded(debt,date)});
+    if(date<=today||dayDiff(date)<=30)due.push({date,name:debt.name,amount:minimum.missing?null:fromCents(minimum.amountCents),estimated:minimum.estimated,noMinimum:minimum.noMinimum,owner:debt.owner,accountId:debt.paidFromAccountId,kind:"debt",method:debt.paymentMethod,paid:debtPaymentRecorded(debt,date)});
   }
   for(const account of state.accounts||[]){
     if(account.kind!=="liability"||account.closed||!relevantOwner(account.owner)||!account.statementDate)continue;
@@ -806,17 +815,64 @@ function upcomingObligationsMarkup(limit=20) {
     return `<div class="metric-row ${style}"><span><strong>${esc(item.name)}</strong><small>${dateLabel(item.date)} · ${esc(account?.name||"Paying account not set")} · ${esc(displayName(item.owner))}${item.method?` · ${item.method==="automatic"?"Automatic":"By hand"}`:""}</small></span><strong>${amountText}</strong><span class="pill ${days<0&&!item.paid?"red":days<=5&&days>=0?"amber":item.paid?"green":""}">${esc(status)}</span></div>`;
   }).join("")}</div>`;
 }
+function inferredPaydays(income, today) {
+  const groups=new Map();
+  for(const item of income){
+    if(!item.isPay&&!item.payAllocationCents)continue;
+    const key=`${item.owner}|${String(item.merchant||"").trim().toLowerCase()}`;
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(item.date);
+  }
+  const estimates=[];
+  for(const dates of groups.values()){
+    const unique=[...new Set(dates)].sort();
+    if(unique.length<2)continue;
+    const recent=unique.slice(-5);
+    const gaps=recent.slice(1).map((date,index)=>Math.round((new Date(`${date}T12:00:00Z`)-new Date(`${recent[index]}T12:00:00Z`))/86400000));
+    const gap=gaps.slice().sort((a,b)=>a-b)[Math.floor(gaps.length/2)];
+    let cadence;
+    if(gap>=6&&gap<=8)cadence="weekly";
+    else if(gap>=12&&gap<=16){
+      const monthDays=recent.map((date)=>Number(date.slice(8,10)));
+      const halfMonth=recent.length>=3&&monthDays.every((day)=>day<=3||(day>=13&&day<=17)||day>=28);
+      cadence=halfMonth?"semi-monthly":"biweekly";
+    }else if(gap>=27&&gap<=32)cadence="monthly";
+    else continue;
+    const last=recent[recent.length-1];
+    if(dayDiff(last)<-90)continue;
+    let next=last;
+    for(let count=0;next<=today&&count<100;count+=1){
+      if(cadence==="monthly")next=nextOccurrence(next,"Monthly");
+      else if(cadence==="semi-monthly"){
+        const date=new Date(`${next}T12:00:00Z`);
+        const day=date.getUTCDate();
+        if(day<=3)date.setUTCDate(15);
+        else if(day<=17)date.setUTCDate(new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate());
+        else {date.setUTCDate(1);date.setUTCMonth(date.getUTCMonth()+1);date.setUTCDate(15);}
+        next=date.toISOString().slice(0,10);
+      }else{
+        const date=new Date(`${next}T12:00:00Z`);
+        date.setUTCDate(date.getUTCDate()+(cadence==="weekly"?7:14));
+        next=date.toISOString().slice(0,10);
+      }
+    }
+    if(next>today)estimates.push({date:next,lastDate:last,cadence});
+  }
+  return estimates.sort((a,b)=>a.date.localeCompare(b.date));
+}
 function budgetPaceMarkup() {
-  const payday=forecastOccurrences(90).find((item)=>item.type==="income");
-  if(!payday)return `<div class="empty-state">Add an expected payday to see the pay-period pace.</div>`;
   const today=householdDate();
-  const lastPay=visibleTransactions().filter((item)=>item.type==="income"&&item.status==="Actual"&&item.date<=today)
-    .sort((a,b)=>b.date.localeCompare(a.date))[0];
+  const income=visibleTransactions().filter((item)=>item.type==="income"&&item.status==="Actual"&&item.date<=today&&HouseholdMath.countsTowardSpending(item))
+    .sort((a,b)=>b.date.localeCompare(a.date));
+  const lastPay=income.find((item)=>item.isPay||item.payAllocationCents)||income[0];
   if(!lastPay)return `<div class="empty-state">Record a payday to start tracking this pay period.</div>`;
-  const start=lastPay.date;
-  const periodDays=Math.max(1,dayDiff(payday.date)+dayDiff(today)-dayDiff(start));
-  const elapsedDays=Math.max(1,Math.min(periodDays,dayDiff(today)-dayDiff(start)+1));
-  const periodIncome=visibleTransactions().filter((item)=>item.type==="income"&&item.status==="Actual"&&item.date>=start&&item.date<=today);
+  const manual=forecastOccurrences(90).find((item)=>item.type==="income"&&item.status==="Expected"&&item.date>=today);
+  const inferred=manual?[]:inferredPaydays(income,today);
+  const payday=manual||inferred[0];
+  const start=manual?lastPay.date:inferred.length?inferred.map((item)=>item.lastDate).sort()[0]:lastPay.date;
+  const periodDays=payday?Math.max(1,dayDiff(payday.date)-dayDiff(start)):null;
+  const elapsedDays=periodDays?Math.max(1,Math.min(periodDays,dayDiff(today)-dayDiff(start)+1)):0;
+  const periodIncome=income.filter((item)=>item.date>=start);
   const targets=Object.fromEntries(PAY_ALLOCATION_FIELDS.map(([label,category,field])=>{
     const cents=periodIncome.reduce((sum,item)=>{
       const allocation=item.payAllocationCents||allocatePayCents(amountCents(item,"amount"));
@@ -824,7 +880,7 @@ function budgetPaceMarkup() {
     },0);
     return [label,cents];
   }));
-  const transactions=visibleTransactions().filter((item)=>item.status==="Actual"&&item.date>=start&&item.date<=today);
+  const transactions=visibleTransactions().filter((item)=>item.status==="Actual"&&item.date>=start&&item.date<=today&&HouseholdMath.countsTowardSpending(item));
   const spent={
     Needs:transactions.filter((item)=>item.type==="expense").reduce((sum,item)=>sum+HouseholdMath.transactionClassificationCents(item,"Essentials",view,jointShare),0),
     Wants:transactions.filter((item)=>item.type==="expense").reduce((sum,item)=>sum+HouseholdMath.transactionClassificationCents(item,"Wants",view,jointShare),0),
@@ -832,23 +888,26 @@ function budgetPaceMarkup() {
     Savings:transactions.filter((item)=>item.category==="General savings").reduce((sum,item)=>sum+HouseholdMath.shareCents(amountCents(item,"amount"),item.owner,view,jointShare),0),
     Investments:transactions.filter((item)=>item.category==="Investment contribution").reduce((sum,item)=>sum+HouseholdMath.shareCents(amountCents(item,"amount"),item.owner,view,jointShare),0)
   };
-  const daysToPay=dayDiff(payday.date);
-  return `<div class="metric-list">${PAY_ALLOCATION_FIELDS.map(([label,,field])=>{
+  const daysToPay=payday?dayDiff(payday.date):null;
+  const paydayNote=manual?`Next payday is scheduled for ${dateLabel(payday.date)}.`:payday?`Next payday is estimated for ${dateLabel(payday.date)} from recorded pay patterns.`:"Next payday is not available yet; record at least two paydays from the same source or add a scheduled payday.";
+  return `<div class="notice">${paydayNote}</div><div class="metric-list">${PAY_ALLOCATION_FIELDS.map(([label,,field])=>{
     const target=targets[label]||0;
     const used=spent[label]||0;
     const left=target-used;
-    const paceLimit=Math.round(target*elapsedDays/periodDays);
-    const ahead=used>paceLimit&&target>0;
-    return `<div class="metric-row ${ahead?"pace-warning":""}"><span><strong>${esc(label)}</strong><small>${ahead?"Running ahead of the pay-period pace":"Current period allocation"}</small></span><strong>${left<0?`Over by ${cad(fromCents(-left))}`:`${cad(fromCents(left))} left`}</strong><span>${daysToPay} day${daysToPay===1?"":"s"} to payday</span></div>`;
+    const paceLimit=periodDays?Math.round(target*elapsedDays/periodDays):0;
+    const ahead=periodDays&&used>paceLimit&&target>0;
+    return `<div class="metric-row ${ahead?"pace-warning":""}"><span><strong>${esc(label)}</strong><small>${ahead?"Running ahead of the pay-period pace":"Current period allocation"}</small></span><strong>${left<0?`Over by ${cad(fromCents(-left))}`:`${cad(fromCents(left))} left`}</strong><span>${daysToPay===null?"Payday not yet estimated":`${daysToPay} day${daysToPay===1?"":"s"} to ${manual?"":"estimated "}payday`}</span></div>`;
   }).join("")}</div>`;
 }
 function emergencyFundSuggested() {
-  const cutoff=new Date(`${householdDate()}T12:00:00Z`);
-  cutoff.setUTCDate(cutoff.getUTCDate()-180);
-  const start=cutoff.toISOString().slice(0,10);
-  const expenses=visibleTransactions().filter((item)=>item.type==="expense"&&item.status==="Actual"&&item.date>=start);
-  const monthly=expenses.length?expenses.reduce((sum,item)=>sum+amountCents(item,"amount"),0)/6:toCents(metrics().expenses);
-  return fromCents(Math.max(100,Math.round(monthly*6)));
+  const today=householdDate();
+  const expenses=visibleTransactions().filter((item)=>item.type==="expense"&&item.status==="Actual"&&item.date<=today&&HouseholdMath.countsTowardSpending(item));
+  if(!expenses.length)return {target:null,monthly:null,days:0};
+  const first=expenses.map((item)=>item.date).sort()[0];
+  const days=Math.max(1,1-dayDiff(first));
+  const total=expenses.reduce((sum,item)=>sum+HouseholdMath.transactionNetExpenseCents(item,view,jointShare),0);
+  const monthly=Math.round(total*365.2425/12/days);
+  return {monthly:fromCents(monthly),target:fromCents(Math.round(total*365.2425/2/days)),days};
 }
 function goalProgress(goal) {
   const accounts=visibleAccounts((account)=>goal.linkedAccountIds?.includes(account.id));
@@ -991,6 +1050,7 @@ function debtScreen() {
     <div class="notice">Estimated household debt-free date: <strong>${esc(debtFreeDate)}</strong>${debtFreeMonths?` using a monthly target of ${cad(monthlyTarget)}, entered or estimated minimums, and current APRs; future rate or balance changes will update the estimate.`:"."}${monthlyTarget<monthlyMinimums?` The target is below the known minimums, so the estimate uses ${cad(monthlyMinimums)}.`:""}</div>
     ${sectionCard("Projected payoff month", "Estimates apply entered or estimated minimums, with extra directed to the smallest balance. Dates update as recorded balances change.", `<div class="metric-list">${debts.map((debt)=>{const month=projection.paidOffMonths[debt.id];const deadlineMonths=debt.deadlineDate?Math.max(0,Math.ceil(dayDiff(debt.deadlineDate)/30.4375)):null;const missesDeadline=deadlineMonths!==null&&month>deadlineMonths;return `<div class="metric-row ${missesDeadline?"overdue":""}"><span><strong>${esc(debt.name)}</strong><small>${cad(debt.shownBalance)} remaining${debt.deadlineDate?` · deadline ${dateLabel(debt.deadlineDate)}`:""}</small></span><strong>${debt.shownBalance<=0?"Paid off":month!==undefined?projectedMonth(month):"Not available"}${missesDeadline?` · Deadline at risk`:""}</strong></div>`;}).join("")}</div>`) }
     <div class="grid stats-grid">${statCard("Total debt", cad(totalDebt), `${debts.length} tracked accounts`, "⌁", `${cad(totalDebt)} outstanding`)}${statCard("Monthly minimums", cad(monthlyMinimums), m.missingMinimums.length ? `${m.missingMinimums.length} debt(s) need a minimum payment` : m.estimatedMinimums.length ? `${m.estimatedMinimums.length} card minimum(s) estimated` : "Includes minimums for every debt", "↘", `${cad(monthlyMinimums)} minimum payments${m.estimatedMinimums.length?`; ${m.estimatedMinimums.length} estimated from card balances`:""}${m.missingMinimums.length?`; incomplete until ${m.missingMinimums.length} missing amount(s) are entered`:""}`)}${statCard("Extra snowball amount", cad(snowballExtra), "Added to the current target debt", "↗", `${cad(snowballExtra)} planned extra payment`)}${statCard("Debt-to-Income Ratio", pct(m.dti,1), `Based on ${cad(m.grossMonthly)} estimated gross monthly income`, "÷", debtIncomeLabel)}</div>
+    ${m.estimatedMinimums.length?`<div class="notice">Card minimums marked estimated may use current balance instead of statement balance, APR-based interest, and no known fees where statement details are missing. Check the card statement for the actual minimum.</div>`:""}
     ${m.missingMinimums.length ? `<div class="notice warning debt-attention">Needs attention: add the required minimum payment for ${m.missingMinimums.map((debt)=>esc(debt.name)).join(", ")}. The displayed total includes all known minimums and is incomplete until these are entered.</div>` : ""}
     ${sectionCard("Your snowball plan", "Smallest balance first. When a debt is cleared, its minimum payment rolls to the next target.", `<div class="snowball-controls"><label>Sort debts <select class="select" id="debtSort"><option value="snowball" ${debtSort==="snowball"?"selected":""}>Smallest balance (snowball)</option><option value="largest" ${debtSort==="largest"?"selected":""}>Largest balance</option><option value="highest-rate" ${debtSort==="highest-rate"?"selected":""}>Highest interest rate</option></select></label><label>Extra monthly debt amount <input class="input" id="snowballExtra" type="number" min="0" step="0.01" value="${snowballExtra.toFixed(2)}"></label><button class="button small primary" data-action="save-snowball">Save plan</button></div>${targetDebt ? `<div class="snowball-target"><span class="pill green">CURRENT TARGET</span><strong>${esc(targetDebt.name)}</strong><span>${cad(targetDebt.shownBalance)} remaining · ${targetMinimumInfo.estimated?`≈ ${cad(targetMinimum)} estimated minimum`:targetMinimumInfo.noMinimum?"No minimum payment":targetMinimumInfo.missing?"minimum not set":`${cad(targetMinimum)} minimum`} + ${cad(snowballExtra)} extra${rolledMinimums ? ` + ${cad(rolledMinimums)} rolled from paid-off debts` : ""} = ${cad(sumMoney([targetMinimum,snowballExtra,rolledMinimums]))} planned toward target</span></div>` : `<div class="notice">All non-mortgage debts are paid off. Keep the cash cushion and build your full emergency fund.</div>`}<div class="table-wrap"><table class="mobile-table">${tableHeader(["Order","Debt","Owed to / owner","Balance","Minimum","Paid down","Status"])}<tbody>${debts.length ? debts.map((debt,index)=>{    const beginning=sharedAmount(debt.startingBalance || debt.balance,debt.owner);const paid=Math.max(0,subtractMoney(beginning,debt.shownBalance));const progress=beginning?Math.min(100,paid/beginning*100):100;const current=debt.id===targetDebt?.id;const minimumInfo=minimumPaymentInfo(debt);const missing=minimumInfo.missing;const minimumAmount=fromCents(HouseholdMath.shareCents(minimumInfo.amountCents,debt.owner,view,jointShare));const minimumLabel=minimumInfo.estimated?`≈ ${cad(minimumAmount)} estimated`:minimumInfo.noMinimum?"No minimum":cad(minimumAmount);return `<tr class="${missing?"needs-attention":""}"><td data-label="Order"><span class="pill ${current?"green":""}">${/mortgage/i.test(debt.accountType||"")?"Later":`#${index+1}`}</span></td><td data-label="Debt"><strong>${esc(debt.name)}</strong><small class="muted" style="display:block;margin-top:3px">${esc(debt.accountType||"Debt")} · ${String(debt.apr||"0.00")}% APR</small></td><td data-label="Owed to / owner">${esc(debt.institution||"Personal loan")} · ${esc(displayName(debt.owner))}</td><td data-label="Balance" class="amount">${cad(debt.shownBalance)}</td><td data-label="Minimum">${missing?`<span class="pill red">Needs attention · <button class="table-action" data-edit-account="${esc(debt.id)}">Set minimum</button></span>`:minimumLabel}</td><td data-label="Paid down"><div class="progress"><span style="width:${progress}%"></span></div><small class="muted">${cad(paid)} paid · ${progress.toFixed(0)}%</small></td><td data-label="Status">${missing?`<span class="pill red">Minimum missing</span>`:current?`<span class="pill amber">Snowball target</span>`:debt.shownBalance<=0?`<span class="pill green">Paid off</span>`:`<button class="table-action" data-edit-account="${esc(debt.id)}">Edit</button>`}</td></tr>`}).join(""):`<tr><td colspan="7" class="empty-state">Add a debt to build your payoff plan.</td></tr>`}</tbody></table></div>`) }
     <div class="grid two-col">${debts.map((debt) => {
@@ -1382,10 +1442,12 @@ function modalMarkup() {
   if (modal?.type === "goal") {
     const goal=(state.goals||[]).find((item)=>item.id===modal.id);
     const emergency=goal?.emergency===true||modal.emergency===true;
-    const target=goal?.targetAmount??(emergency?emergencyFundSuggested():"");
+    const suggestion=emergencyFundSuggested();
+    const target=goal?.targetAmount??(emergency?suggestion.target??"":"");
+    const suggestionText=suggestion.target===null?"Record expenses to calculate an emergency fund suggestion.":`About ${cad(suggestion.monthly)} a month in recorded spending, so 6 months is about ${cad(suggestion.target)}.${suggestion.days<30?" This early estimate will sharpen as records grow.":""}`;
     const linked=goal?.linkedAccountIds||[];
     const linkable=state.accounts.filter((account)=>!account.closed&&["cash","investment"].includes(account.kind));
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Goal planning</div><h2>${goal?"Edit":"Add"} savings goal</h2><p class="subtitle">Progress is informational; this does not move money.</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><form id="goalForm"><input type="hidden" name="id" value="${esc(goal?.id||"")}"><div class="form-row"><label>Goal name</label><input class="input" name="name" maxlength="100" required value="${esc(goal?.name||(emergency?"Emergency fund":""))}"></div><div class="grid two-col"><div class="form-row"><label>Target amount (CAD)</label><input class="input" name="targetAmount" type="number" min=".01" step=".01" required value="${target}"></div><div class="form-row"><label>Target date (optional)</label><input class="input" name="targetDate" type="date" value="${esc(goal?.targetDate||"")}"></div></div><div class="grid two-col"><div class="form-row"><label>Goal owner</label><select class="select" name="owner">${["Joint","Partner A","Partner B"].map((owner)=>`<option ${owner===(goal?.owner||"Joint")?"selected":""}>${owner}</option>`).join("")}</select></div><div class="form-row"><label>Pay split share</label><select class="select" name="share"><option value="Savings" ${goal?.share!=="Investments"?"selected":""}>Savings</option><option value="Investments" ${goal?.share==="Investments"?"selected":""}>Investments / grow</option></select></div></div><label class="goal-emergency-toggle"><input type="checkbox" name="emergency" ${emergency?"checked":""}> Emergency fund goal · suggested target ${cad(emergencyFundSuggested())} (6 months of recorded expenses)</label><fieldset class="goal-account-links"><legend>Balances linked to this goal</legend>${linkable.map((account)=>`<label><input type="checkbox" name="linkedAccountIds" value="${esc(account.id)}" ${linked.includes(account.id)?"checked":""}> ${esc(account.name)} · ${esc(displayName(account.owner))}</label>`).join("")||`<span class="muted">Add an open cash or investment account to link a balance.</span>`}</fieldset><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save goal</button></div></form></section></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Goal planning</div><h2>${goal?"Edit":"Add"} savings goal</h2><p class="subtitle">Progress is informational; this does not move money.</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><form id="goalForm"><input type="hidden" name="id" value="${esc(goal?.id||"")}"><div class="form-row"><label>Goal name</label><input class="input" name="name" maxlength="100" required value="${esc(goal?.name||(emergency?"Emergency fund":""))}"></div><div class="grid two-col"><div class="form-row"><label>Target amount (CAD)</label><input class="input" name="targetAmount" type="number" min=".01" step=".01" required value="${target}"></div><div class="form-row"><label>Target date (optional)</label><input class="input" name="targetDate" type="date" value="${esc(goal?.targetDate||"")}"></div></div><div class="grid two-col"><div class="form-row"><label>Goal owner</label><select class="select" name="owner">${["Joint","Partner A","Partner B"].map((owner)=>`<option ${owner===(goal?.owner||"Joint")?"selected":""}>${owner}</option>`).join("")}</select></div><div class="form-row"><label>Pay split share</label><select class="select" name="share"><option value="Savings" ${goal?.share!=="Investments"?"selected":""}>Savings</option><option value="Investments" ${goal?.share==="Investments"?"selected":""}>Investments / grow</option></select></div></div><label class="goal-emergency-toggle"><input type="checkbox" name="emergency" ${emergency?"checked":""}> Emergency fund goal</label><p class="muted">${suggestionText}</p><fieldset class="goal-account-links"><legend>Balances linked to this goal</legend>${linkable.map((account)=>`<label><input type="checkbox" name="linkedAccountIds" value="${esc(account.id)}" ${linked.includes(account.id)?"checked":""}> ${esc(account.name)} · ${esc(displayName(account.owner))}</label>`).join("")||`<span class="muted">Add an open cash or investment account to link a balance.</span>`}</fieldset><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save goal</button></div></form></section></div>`;
   }
   if (modal === "receipt") {
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Tax vault</div><h2>Add a tax-deductible receipt</h2></div><button class="modal-close" data-action="modal-close">×</button></div><form id="taxReceiptForm"><div class="form-row"><label>Merchant</label><input class="input" name="merchant" required></div><div class="grid two-col"><div class="form-row"><label>Category</label><select class="select" name="category"><option>Medical</option><option>Childcare</option><option>Donations</option><option>Union/Work Dues</option></select></div><div class="form-row"><label>Amount (CAD)</label><input class="input" name="amount" required type="number" min=".01" step=".01"></div></div><div class="grid two-col"><div class="form-row"><label>Date</label><input class="input" name="date" type="date" value="${householdDate()}" required></div><div class="form-row"><label>Owner</label><select class="select" name="owner"><option>Partner A</option><option>Partner B</option><option>Joint</option></select></div></div><div class="form-row"><label>Receipt tag</label><input class="input" name="tag" placeholder="e.g. dental receipt"></div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Add receipt</button></div></form></section></div>`;
@@ -2066,7 +2128,7 @@ function bindModalEvents() {
     const linkedCash=state.accounts.filter((account)=>account.kind==="cash"&&!account.closed);
     const debtFields=document.createElement("div");
     debtFields.className="debt-reminder-fields";
-    debtFields.innerHTML=`<div class="grid two-col"><div class="form-row"><label>Due day of month (optional)</label><input class="input" name="dueDay" type="number" min="1" max="31" value="${esc(account?.dueDay??"")}"></div><div class="form-row"><label>Payment method</label><select class="select" name="paymentMethod"><option value="">Not set</option><option value="automatic">Automatic withdrawal</option><option value="manual">Paid by hand</option></select></div></div><div class="grid two-col"><div class="form-row"><label>Paying account</label><select class="select" name="paidFromAccountId"><option value="">Not set</option>${linkedCash.map((account)=>`<option value="${esc(account.id)}">${esc(account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div><div class="form-row"><label>Hard payoff deadline (optional)</label><input class="input" name="deadlineDate" type="date"></div></div><div class="form-row no-minimum-field"><label><input type="checkbox" name="noMinimumPayment" ${account?.noMinimumPayment===true?"checked":""}> No minimum payment (personal debts or no-pay plans)</label></div>`;
+    debtFields.innerHTML=`<div class="grid two-col"><div class="form-row"><label>Due day of month (optional)</label><input class="input" name="dueDay" type="number" min="1" max="31" value="${esc(account?.dueDay??"")}"></div><div class="form-row"><label>Payment method</label><select class="select" name="paymentMethod"><option value="">Not set</option><option value="automatic">Automatic withdrawal</option><option value="manual">Paid by hand</option></select></div></div><div class="grid two-col"><div class="form-row"><label>Paying account</label><select class="select" name="paidFromAccountId"><option value="">Not set</option>${linkedCash.map((account)=>`<option value="${esc(account.id)}">${esc(account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div><div class="form-row"><label>Hard payoff deadline (optional)</label><input class="input" name="deadlineDate" type="date"></div></div><div class="card-statement-fields"><div class="grid two-col"><div class="form-row"><label>Statement balance (optional)</label><input class="input" name="statementBalance" type="number" min="0" step="0.01" value="${esc(account?.statementBalance??"")}"></div><div class="form-row"><label>Interest billed (optional)</label><input class="input" name="statementInterest" type="number" min="0" step="0.01" value="${esc(account?.statementInterest??"")}"></div></div><div class="form-row"><label>Fees billed (optional)</label><input class="input" name="statementFees" type="number" min="0" step="0.01" value="${esc(account?.statementFees??"")}"></div><small class="muted">If blank, estimates use the current balance, interest at the APR, and no known fees. Check the statement for the actual minimum.</small></div><div class="form-row no-minimum-field"><label><input type="checkbox" name="noMinimumPayment" ${account?.noMinimumPayment===true?"checked":""}> No minimum payment (personal debts or no-pay plans)</label></div>`;
     const notice=accountForm.querySelector(".notice");
     if(notice)notice.before(debtFields);else accountForm.append(debtFields);
     debtFields.querySelector("[name='paymentMethod']").value=account?.paymentMethod||"";
@@ -2075,16 +2137,35 @@ function bindModalEvents() {
     const noMinimumField=debtFields.querySelector(".no-minimum-field");
     const noMinimumInput=debtFields.querySelector("[name='noMinimumPayment']");
     const minimumInput=accountForm.querySelector("#minimumPaymentInput");
+    const statementFields=debtFields.querySelector(".card-statement-fields");
+    if(account&&accountType.value==="Credit card"&&Number(minimumInput.value)===0)minimumInput.value="";
     const updateDebtVisibility=()=>{
       debtFields.hidden=!debtTypes.includes(accountType.value);
-      const creditCard=accountType.value==="Credit card";
+      const creditCard=accountType.value==="Credit card"&&!isRetailFinancing({name:accountForm.elements.namedItem("name").value,institution:accountForm.elements.namedItem("institution").value});
       noMinimumField.hidden=creditCard;
+      statementFields.hidden=!creditCard;
       if(creditCard)noMinimumInput.checked=false;
       minimumInput.disabled=noMinimumInput.checked&&!creditCard;
       if(noMinimumInput.checked)minimumInput.value="";
+      const draft={
+        name:accountForm.elements.namedItem("name").value,
+        institution:accountForm.elements.namedItem("institution").value,
+        accountType:accountType.value,
+        balance:Number(accountForm.elements.namedItem("balance").value),
+        apr:accountForm.elements.namedItem("apr").value||"0",
+        ...Object.fromEntries(["statementBalance","statementInterest","statementFees"].map((key)=>{
+          const value=accountForm.elements.namedItem(key).value;
+          return [key,value===""?undefined:Number(value)];
+        }))
+      };
+      const estimate=minimumPaymentInfo(draft);
+      app.querySelector("#minimumRequiredHint").textContent=estimate.estimated?`(if blank: ≈ ${cad(fromCents(estimate.amountCents))} estimated)`:"";
     };
     noMinimumInput.addEventListener("change",updateDebtVisibility);
     accountType.addEventListener("change",updateDebtVisibility);
+    for(const name of ["name","institution","balance","apr","statementBalance","statementInterest","statementFees"]){
+      accountForm.elements.namedItem(name).addEventListener("input",updateDebtVisibility);
+    }
     updateDebtVisibility();
   }
   if (accountType && modal?.accountType && !modal.id) {
@@ -2138,14 +2219,6 @@ function bindModalEvents() {
     categorySelect.addEventListener("change",updateSuggestion);
     updateSuggestion();
   }
-  const minimumInput=app.querySelector("#minimumPaymentInput");
-  const setMinimumRequirement=()=>{
-    if(!accountType||!minimumInput)return;
-    minimumInput.required=false;
-    app.querySelector("#minimumRequiredHint").textContent=accountType.value==="Credit card"?"(optional; estimate used if blank)":"";
-  };
-  accountType?.addEventListener("change",setMinimumRequirement);
-  setMinimumRequirement();
   const file=app.querySelector("#csvFile");
   if (file) {
     file.addEventListener("change",()=>{window.selectedCsv=file.files[0]||null;app.querySelector("#fileName").textContent=window.selectedCsv?window.selectedCsv.name:"Your statement is processed by this server.";});
@@ -2178,7 +2251,8 @@ function bindModalEvents() {
   const goalForm=app.querySelector("#goalForm");
   goalForm?.elements.namedItem("emergency")?.addEventListener("change",(event)=>{
     const targetInput=goalForm.elements.namedItem("targetAmount");
-    if(event.currentTarget.checked&&!String(targetInput.value||"").trim())targetInput.value=emergencyFundSuggested().toFixed(2);
+    const suggestion=emergencyFundSuggested();
+    if(event.currentTarget.checked&&!String(targetInput.value||"").trim()&&suggestion.target!==null)targetInput.value=suggestion.target.toFixed(2);
   });
   goalForm?.addEventListener("submit",async(event)=>{
     event.preventDefault();
@@ -2592,7 +2666,12 @@ async function saveAccount(event) {
   const aprText=String(data.get("apr")||"0").trim();
   const minimumRaw=String(data.get("minimumPayment")||"").trim();
   const minimumPayment=minimumRaw===""?null:Number(minimumRaw);
-  const noMinimumPayment=kind==="liability"&&accountType!=="Credit card"&&data.get("noMinimumPayment")==="on";
+  const isRetail=isRetailFinancing({name:String(data.get("name")||""),institution:String(data.get("institution")||"")});
+  const noMinimumPayment=kind==="liability"&&(accountType!=="Credit card"||isRetail)&&data.get("noMinimumPayment")==="on";
+  const statementValues=Object.fromEntries(["statementBalance","statementInterest","statementFees"].map((key)=>{
+    const raw=String(data.get(key)||"").trim();
+    return [key,raw===""?undefined:Number(raw)];
+  }));
   const limit=Number(data.get("limit")||0);
   const acb=Number(data.get("acb")||0);
   const contributionRoomRaw=String(data.get("contributionRoom")||"").trim();
@@ -2601,7 +2680,7 @@ async function saveAccount(event) {
   const dueDay=dueDayRaw===""?undefined:Number(dueDayRaw);
   const paymentMethod=String(data.get("paymentMethod")||"")||undefined;
   const deadlineDate=String(data.get("deadlineDate")||"")||undefined;
-  if([balance,startingBalance,limit,acb,...(contributionRoom===null?[]:[contributionRoom])].some(value=>!Number.isFinite(value)||value<0)||(minimumPayment!==null&&(!Number.isFinite(minimumPayment)||minimumPayment<0))||
+  if([balance,startingBalance,limit,acb,...Object.values(statementValues).filter((value)=>value!==undefined),...(contributionRoom===null?[]:[contributionRoom])].some(value=>!Number.isFinite(value)||value<0)||(minimumPayment!==null&&(!Number.isFinite(minimumPayment)||minimumPayment<0))||
     (dueDay!==undefined&&(!Number.isInteger(dueDay)||dueDay<1||dueDay>31))||
     (kind==="liability"&&!HouseholdMath.isNonNegativeDecimal(aprText,2))){showToast("Balances, payments, limits, and rates must be non-negative numbers with rates up to two decimal places.");return;}
   const paidFromAccountId=String(data.get("paidFromAccountId")||"")||undefined;
@@ -2619,6 +2698,7 @@ async function saveAccount(event) {
     ...(kind==="cash"?{bucket:accountType==="Emergency fund"?"Emergency":accountType==="Savings"?"Savings":"Chequing"}:{}),
     ...(kind==="investment"?{acb:roundMoney(acb),manual:true,allocation:existing?.allocation||{Equities:50,ETFs:25,Bonds:20,Cash:5}}:{}),
     ...(kind==="liability"?{startingBalance:roundMoney(Math.max(balance,startingBalance)),apr:fixedApr,minimumPayment:noMinimumPayment||minimumPayment===null?undefined:roundMoney(minimumPayment),monthlyPayment:noMinimumPayment||minimumPayment===null?undefined:roundMoney(minimumPayment),noMinimumPayment,limit:roundMoney(limit),dueDate:String(data.get("dueDate")||""),dueDay,paymentMethod,paidFromAccountId,deadlineDate,statementDate:String(data.get("statementDate")||"")}:{}),
+    ...(kind==="liability"&&accountType==="Credit card"?statementValues:{}),
     ...(kind==="investment"&&contributionRoom!==null?{contributionRoom:roundMoney(contributionRoom)}:{}),
     ...(existing?{}:{manual:true})
   };

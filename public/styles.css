@@ -460,6 +460,7 @@ tr:last-child td { border-bottom:0; }
   .sidebar { height:100dvh;padding-bottom:calc(18px + env(safe-area-inset-bottom)); }
 }
 .debt-reminder-fields[hidden],.schedule-bill-fields[hidden] { display:none; }
+.no-minimum-field input { width:auto; }
 .due-soon { color:#94652c; }
 .pace-warning { color:#94652c;background:var(--amber-soft);border-radius:8px;padding:8px 10px; }
 .goal-list { display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;padding:16px; }

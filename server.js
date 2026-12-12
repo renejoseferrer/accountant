@@ -883,6 +883,7 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
             (account.dueDay !== undefined && (!Number.isInteger(Number(account.dueDay)) || Number(account.dueDay) < 1 || Number(account.dueDay) > 31)) ||
             (account.paymentMethod && !["automatic", "manual"].includes(account.paymentMethod)) ||
             (account.noMinimumPayment !== undefined && typeof account.noMinimumPayment !== "boolean") ||
+            (["statementBalance", "statementInterest", "statementFees"].some((key) => account[key] != null && (!Number.isFinite(Number(account[key])) || Number(account[key]) < 0))) ||
             (account.paidFromAccountId && !update.accounts.some((source) => source.id === account.paidFromAccountId && source.kind === "cash")) ||
             (account.contributionRoom !== undefined && (!Number.isFinite(Number(account.contributionRoom)) || Number(account.contributionRoom) < 0)) ||
             (account.kind === "liability" &&
