@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "build": "node --check server.js && node --check public/app.js && node --check public/household-math.js && node --check lib/vercel-api.mjs && node --check lib/archive-export.cjs",
+    "build": "node --check server.js && node --check public/app.js && node --check public/household-math.js && node --check lib/vercel-api.mjs && node --check lib/archive-export.cjs && node --check lib/backup.cjs && node --check lib/workspace.cjs",
     "test": "node --test"
   },
   "dependencies": {

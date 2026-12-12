@@ -5,6 +5,18 @@
     {
       "source": "/api/:path*",
       "destination": "/api?route=:path*"
+    },
+    {
+      "source": "/:page(overview|balance-sheet|smart-ledger|budgeting|debts|investments|settings)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/budgeting/:page(expenses|receipts)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/debts/credit-score",
+      "destination": "/index.html"
     }
   ]
 }

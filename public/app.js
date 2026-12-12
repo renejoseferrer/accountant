@@ -5,7 +5,8 @@ const navItems = [
   ["ledger", "Smart Ledger", "≡"],
   ["budgeting", "Budgeting", "✦"],
   ["debts", "Debts", "↘"],
-  ["investments", "Investments", "◉"]
+  ["investments", "Investments", "◉"],
+  ["settings", "Settings", "⚙"]
 ];
 const definitions = {
   Assets: ["What you own or control that has measurable value. Tracking assets shows the resources available to support your household.", "Total assets = liquid assets + investments + other assets", "Healthy: Review balances regularly"],
@@ -67,8 +68,87 @@ async function clearDemoRecords() {
 let state;
 let signedInUser = "";
 let screen = "overview";
-let budgetSubpage = readPreference("accountant-budget-subpage", "overview");
-let debtSubpage = readPreference("accountant-debt-subpage", "overview");
+let budgetSubpage = "overview";
+let debtSubpage = "overview";
+const pageRoutes = {
+  "/overview": ["overview", "overview"],
+  "/balance-sheet": ["balance", "overview"],
+  "/smart-ledger": ["ledger", "overview"],
+  "/budgeting": ["budgeting", "overview"],
+  "/budgeting/expenses": ["budgeting", "expenses"],
+  "/budgeting/receipts": ["budgeting", "receipts"],
+  "/debts": ["debts", "overview"],
+  "/debts/credit-score": ["debts", "credit-score"],
+  "/investments": ["investments", "overview"],
+  "/settings": ["settings", "overview"]
+};
+function readPageRoute() {
+  const path = location.pathname.replace(/\/+$/, "") || "/overview";
+  const [nextScreen, subpage] = pageRoutes[path] || pageRoutes["/overview"];
+  screen = nextScreen;
+  if (screen === "budgeting") budgetSubpage = subpage;
+  if (screen === "debts") debtSubpage = subpage;
+}
+function navigateTo(nextScreen, subpage = "overview") {
+  const route = Object.entries(pageRoutes).find(([, value]) => value[0] === nextScreen && value[1] === subpage);
+  if (!route) return;
+  if (location.pathname !== route[0]) history.pushState(null, "", route[0]);
+  readPageRoute();
+  render();
+}
+async function restoreRequest(step, input) {
+  let response;
+  try {
+    response = await fetch(`/api/restore/${step}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+  } catch {
+    throw new Error(step === "confirm"
+      ? "The connection was lost. The restore may have completed; refresh the book before trying again."
+      : "Could not contact the server. Nothing was changed.");
+  }
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error(step === "confirm"
+      ? "The server response was unclear. The restore may have completed; refresh the book before trying again."
+      : "Could not read the server response. Nothing was changed.");
+  }
+  if (!response.ok) throw new Error(result.error || (step === "confirm"
+    ? "The server could not confirm the restore. Refresh the book before trying again."
+    : "Could not check the backup. Nothing was changed."));
+  return result;
+}
+function extractBackup(buffer) {
+  const invalid = "This is not a valid complete Ferrer backup. Older records-only downloads cannot be restored.";
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+  if (bytes.length < 22 || view.getUint32(bytes.length - 22, true) !== 0x06054b50 ||
+      view.getUint16(bytes.length - 2, true) !== 0) throw new Error(invalid);
+  let offset = 0;
+  let backup;
+  while (offset + 4 <= bytes.length && view.getUint32(offset, true) === 0x04034b50) {
+    if (offset + 30 > bytes.length) throw new Error(invalid);
+    const flags = view.getUint16(offset + 6, true);
+    const method = view.getUint16(offset + 8, true);
+    const length = view.getUint32(offset + 18, true);
+    const uncompressed = view.getUint32(offset + 22, true);
+    const nameLength = view.getUint16(offset + 26, true);
+    const extraLength = view.getUint16(offset + 28, true);
+    const start = offset + 30 + nameLength + extraLength;
+    const end = start + length;
+    if ((flags & 9) !== 0 || method !== 0 || length !== uncompressed || end > bytes.length - 22) throw new Error(invalid);
+    const name = new TextDecoder().decode(bytes.subarray(offset + 30, offset + 30 + nameLength));
+    if (name === "backup.json") {
+      if (backup) throw new Error(invalid);
+      backup = bytes.subarray(start, end);
+    }
+    offset = end;
+  }
+  if (!backup || offset + 4 > bytes.length || view.getUint32(offset, true) !== 0x02014b50) throw new Error(invalid);
+  return backup;
+}
+readPageRoute();
+window.addEventListener("popstate", () => { readPageRoute(); modal = ""; render(); });
 let view = readPreference("accountant-view", "Combined Household");
 let jointShare = Math.min(100, Math.max(0, Number(readPreference("accountant-joint-share", "50")) || 0));
 let learning = readPreference("accountant-learning", "true") !== "false";
@@ -490,8 +570,8 @@ function loginMarkup() {
     help.textContent = accountantStatusError || (accountantPasscodeStatus === null
       ? "Checking whether an Accountant passcode has been set..."
       : accountantPasscodeStatus
-        ? "Enter the Accountant passcode set in Balance Sheet → Accounts."
-        : "No Accountant passcode has been set yet. A signed-in partner must set it first under Balance Sheet → Accounts.");
+        ? "Enter the Accountant passcode set in Settings."
+        : "No Accountant passcode has been set yet. A signed-in partner must set it first in Settings.");
     help.setAttribute("role", "status");
     if (accountantPasscodeStatus === false || accountantStatusError) help.className = "notice";
     app.querySelector("#passcode").closest(".form-row").insertAdjacentElement("afterend", help);
@@ -716,7 +796,7 @@ function balanceScreen() {
     <div class="grid stats-grid">${statCard("Assets", cad(m.assets), "Cash + investment accounts", "◫", assetParts)}${statCard("Liquid Assets", cad(m.liquid), "Accessible cash balances", "◉", `${cad(amount(accounts.filter((a) => a.kind === "cash")))} across recorded cash accounts = ${cad(m.liquid)}`)}${statCard("Illiquid Assets", cad(Math.max(0, subtractMoney(m.assets, m.liquid))), "Investments & long-term holdings", "▤", `${cad(m.assets)} − ${cad(m.liquid)} = ${cad(Math.max(0, subtractMoney(m.assets, m.liquid)))}`)}${statCard("Net Worth", cad(m.netWorth), "Assets less all liabilities", "↗", `${cad(m.assets)} − ${cad(m.debt)} = ${cad(m.netWorth)}`)}</div>
     ${sectionCard("Ownership Breakdown", "Personal accounts and the shared household bucket. Joint balances are included once in Combined Household.", `<div class="table-wrap owner-table-wrap"><table class="owner-balance-table mobile-table"><thead><tr>${["Owner","Liquid assets","Investments","Total assets","Liabilities","Net worth"].map((label)=>`<th>${esc(label)}</th>`).join("")}</tr></thead><tbody>${rows}<tr class="household-total"><td data-label="Owner"><strong>Household total</strong></td><td data-label="Liquid assets" class="amount">${cad(amount(accounts.filter((a)=>a.kind==="cash")))}</td><td data-label="Investments" class="amount">${cad(amount(accounts.filter((a)=>a.kind==="investment")))}</td><td data-label="Total assets" class="amount">${cad(m.assets)}</td><td data-label="Liabilities" class="amount">${cad(m.debt)}</td><td data-label="Net worth" class="amount">${cad(m.netWorth)}</td></tr></tbody></table></div>`, `<label class="muted" style="font-size:10px">Shared money in one-person view <strong>${jointShare}%</strong></label><input id="jointShare" type="range" min="0" max="100" value="${jointShare}" style="width:95px;accent-color:#32865a">`)}
     <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Money Health</h2><p>Indicators based on tracked data, with plain explanations.</p></div></div><div class="ratio-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">${ratioCard("Savings Rate", pct(m.savingsRate, 1), "Actual income less expenses", `${cad(subtractMoney(m.income,m.expenses))} ÷ ${cad(m.income)} = ${pct(m.savingsRate,1)}`)}${ratioCard("Debt-to-Income Ratio", pct(m.dti, 1), "Scheduled debt payments ÷ gross", `${cad(m.monthlyDebtPayments)} ÷ ${cad(m.grossMonthly)} = ${pct(m.dti,1)}`)}${ratioCard("Liquidity Ratio / Emergency Runway", `${m.liquidRatio.toFixed(1)} mo`, "Target: 3–6 months", `${cad(m.liquid)} ÷ ${cad(m.essentials)} essential expenses = ${m.liquidRatio.toFixed(1)} months`)}${ratioCard("Debt-to-Asset Ratio", pct(m.debtAsset, 1), "Liabilities ÷ assets", `${cad(m.debt)} ÷ ${cad(m.assets)} = ${pct(m.debtAsset,1)}`)}</div></section></div>
-    ${sectionCard("Accounts", "Account management lives here. Cash accounts are classified liquid; investment holdings are classified illiquid in the account data. Closed accounts with balances remain included until their balances are updated.", `${accountTable(accounts)}<div class="modal-actions"><button class="button" data-action="accountant-passcode">Set Accountant passcode</button><button class="button" data-action="start-fresh">Start fresh</button></div>`)}`;
+    ${sectionCard("Accounts", "Account management lives here. Cash accounts are classified liquid; investment holdings are classified illiquid in the account data. Closed accounts with balances remain included until their balances are updated.", accountTable(accounts))}`;
 }
 function accountTable(accounts) {
   const labels = ["Account", "Institution", "Owner", "Type", "Balance", "Details", "Actions"];
@@ -1252,6 +1332,13 @@ function budgetingScreen() {
 function debtsScreen() {
   return debtSubpage === "credit-score" ? creditScoreScreen() : debtScreen();
 }
+function settingsScreen() {
+  return `${pageHeading("Your household workspace", "Settings", "Manage names, budget shares, access, and your records.")}
+    ${sectionCard("Household names", `${esc(state.household)} · ${esc(displayName("Partner A"))} · ${esc(displayName("Partner B"))}`, `<button class="button" data-action="profile-names">Edit names</button>`)}
+    ${sectionCard("Budget shares", "The five shares must add up to 100%.", `<p>${esc(budgetSplitLabel())}</p><button class="button" data-action="budget">Edit budget shares</button>`)}
+    ${sectionCard("Passcodes", "The shared workspace and Accountant use separate passcodes.", `<div class="modal-actions"><button class="button" data-action="workspace-passcode">Change workspace passcode</button><button class="button" data-action="accountant-passcode">Set or change Accountant passcode</button></div>`)}
+    ${sectionCard("Your records", "Download a complete copy, restore a complete copy, or permanently clear the book.", `<div class="modal-actions"><button class="button" data-action="download-archive">Download everything</button><label class="button">Restore from a download <input id="restoreFile" type="file" accept=".zip,application/zip" hidden></label><button class="button" data-action="start-fresh">Start fresh</button></div><p id="restoreStatus" role="status"></p>`)}`;
+}
 function pageMarkup() {
   const page = app.querySelector("#pageContent");
   const content = {
@@ -1260,7 +1347,8 @@ function pageMarkup() {
     ledger: ledgerScreen,
     budgeting: budgetingScreen,
     debts: debtsScreen,
-    investments: investmentsScreen
+    investments: investmentsScreen,
+    settings: settingsScreen
   }[screen]();
   const tabs = screen === "budgeting"
     ? [["overview", "Budget"], ["expenses", "Expenses"], ["receipts", "Receipts"]]
@@ -1268,11 +1356,6 @@ function pageMarkup() {
   const selected = screen === "budgeting" ? budgetSubpage : debtSubpage;
   page.innerHTML = `${tabs.length ? `<nav class="page-tabs" aria-label="${screen === "budgeting" ? "Budgeting" : "Debts"} pages">${tabs.map(([id, label])=>`<button type="button" class="page-tab ${selected===id?"active":""}" data-subpage="${id}">${label}</button>`).join("")}</nav>` : ""}${content}`;
   labelOwnerOptions(page);
-  if (screen === "balance") {
-    const fresh = page.querySelector("[data-action='start-fresh']");
-    fresh?.insertAdjacentHTML("beforebegin", `<button class="button" data-action="profile-names">Edit household and partner names</button>`);
-    fresh?.insertAdjacentHTML("afterend", `<button class="button" data-action="download-archive">Download everything</button>`);
-  }
   if (screen === "debts" && debtSubpage !== "credit-score") {
     page.innerHTML=page.innerHTML.replace("Mortgage stays outside Baby Step 2.","All recorded debt balances are included in this estimate.");
     page.querySelectorAll("table.mobile-table tbody tr").forEach((row,index)=>{
@@ -1311,6 +1394,13 @@ function pageMarkup() {
 }
 
 function modalMarkup() {
+  if (modal?.type === "restore-confirm") {
+    const counts = (item) => `${item.records} records · ${item.accounts} accounts · ${item.receipts} receipts`;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Restore this copy?</h2><p><strong>Copy:</strong> ${esc(counts(modal.copy))}${modal.createdAt ? ` · ${esc(new Date(modal.createdAt).toLocaleString())}` : ""}</p><p><strong>Current book:</strong> ${esc(counts(modal.current))}</p><p class="notice">Restoring replaces the current book with this copy and cannot be undone. Your current passcodes and access will stay the same.</p><form id="restoreForm"><label>Workspace passcode <input class="input" type="password" name="passcode" required autocomplete="current-password"></label><p id="restoreError" role="alert"></p><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary" type="submit">Replace book with this copy</button></div></form></section></div>`;
+  }
+  if (modal === "workspace-passcode") {
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Change workspace passcode</h2><form id="workspacePasscodeForm"><label>Current workspace passcode <input class="input" type="password" name="currentPasscode" required autocomplete="current-password"></label><label>New workspace passcode <input class="input" type="password" name="newPasscode" minlength="8" maxlength="128" required autocomplete="new-password"></label><p id="workspacePasscodeError" role="alert"></p><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary" type="submit">Change passcode</button></div></form></section></div>`;
+  }
   if (modal === "profile-names") {
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Edit display names</h2><p>Names are labels only; ownership and sign-in stay the same.</p><form id="profileNamesForm"><div class="form-row"><label>Partner A name</label><input class="input" name="partnerA" maxlength="40" value="${esc(displayName("Partner A"))}"></div><div class="form-row"><label>Partner B name</label><input class="input" name="partnerB" maxlength="40" value="${esc(displayName("Partner B"))}"></div><div class="form-row"><label>Household name</label><input class="input" name="household" maxlength="40" value="${esc(state.household)}"></div><p id="profileNamesError" role="alert"></p><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary" type="submit">Save names</button></div></form></section></div>`;
   }
@@ -1551,9 +1641,8 @@ function showToast(message) {
 }
 function bindGlobalEvents() {
   app.querySelectorAll(".sidebar [data-screen]").forEach((button)=>button.addEventListener("click",()=>{
-    screen = button.dataset.screen;
     app.querySelector("#sidebar")?.classList.remove("open");
-    render();
+    navigateTo(button.dataset.screen);
   }));
   app.querySelectorAll(".sidebar [data-action], .topbar [data-action]").forEach((button)=>button.addEventListener("click",handleAction));
   app.querySelectorAll(".sidebar [data-modal]").forEach((button)=>button.addEventListener("click",()=>{
@@ -1566,11 +1655,39 @@ function bindGlobalEvents() {
 }
 function bindPageEvents() {
   const page=app.querySelector("#pageContent");
-  page.querySelectorAll("[data-screen]").forEach((button)=>button.addEventListener("click",()=>{if(button.dataset.creditScore)debtSubpage="credit-score";screen=button.dataset.screen;render();}));
+  page.querySelector("#restoreFile")?.addEventListener("change", async (event) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    const status = page.querySelector("#restoreStatus");
+    input.disabled = true;
+    status.textContent = "Reading and checking your backup. Nothing has been changed.";
+    try {
+      const backup = extractBackup(await file.arrayBuffer());
+      const chunkSize = 500_000;
+      const count = Math.ceil(backup.length / chunkSize);
+      if (!count || count > 256) throw new Error("This backup is too large to restore.");
+      const begin = await restoreRequest("begin", { count });
+      for (let part = 0; part < count; part += 1) {
+        const bytes = backup.subarray(part * chunkSize, (part + 1) * chunkSize);
+        let binary = "";
+        for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+        await restoreRequest("part", { id: begin.id, part, data: btoa(binary) });
+        status.textContent = `Checking backup: ${part + 1} of ${count} parts uploaded. Nothing has been changed.`;
+      }
+      const preview = await restoreRequest("preview", { id: begin.id });
+      if (!input.isConnected) return;
+      modal = { type: "restore-confirm", id: begin.id, ...preview };
+      render();
+    } catch (error) {
+      status.textContent = error.message || "Could not read the backup. Nothing was changed.";
+      input.disabled = false;
+      input.value = "";
+    }
+  });
+  page.querySelectorAll("[data-screen]").forEach((button)=>button.addEventListener("click",()=>navigateTo(button.dataset.screen, button.dataset.creditScore ? "credit-score" : "overview")));
   page.querySelectorAll("[data-subpage]").forEach((button)=>button.addEventListener("click",()=>{
-    if(screen==="budgeting"){budgetSubpage=button.dataset.subpage;localStorage.setItem("accountant-budget-subpage",budgetSubpage);}
-    if(screen==="debts"){debtSubpage=button.dataset.subpage;localStorage.setItem("accountant-debt-subpage",debtSubpage);}
-    render();
+    navigateTo(screen, button.dataset.subpage);
   }));
   page.querySelectorAll("[data-action]").forEach((button)=>button.addEventListener("click",handleAction));
   page.querySelector("#returnTaskForm")?.addEventListener("submit", async (event) => {
@@ -1659,20 +1776,38 @@ async function handleAction(event) {
     showToast("Please wait while the entry is saving.");
     return;
   }
-  if (action === "start-fresh" || action === "accountant-passcode" || action === "profile-names") {
+  if (action === "start-fresh" || action === "accountant-passcode" || action === "workspace-passcode" || action === "profile-names") {
     modal = action; render(); return;
   }
   if (action === "download-archive") {
     try {
-      const response=await fetch("/api/archive");
-      if(!response.ok){const result=await response.json();showToast(result.error||"Could not download the records package.");return;}
-      const blob=await response.blob();
+      const pieces = [];
+      const createdAt = new Date().toISOString();
+      let offset = 0;
+      let version;
+      let total;
+      do {
+        const params = new URLSearchParams({ offset: String(offset), createdAt });
+        if (version !== undefined) params.set("version", version);
+        const response = await fetch(`/api/archive?${params}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not download the records package.");
+        if (version !== undefined && (result.version !== version || result.total !== total)) throw new Error("The book changed during the download. Please download it again.");
+        version = result.version;
+        total = result.total;
+        const binary = atob(result.data);
+        const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+        if (result.next !== offset + bytes.length || result.next > total || !bytes.length) throw new Error("The backup download was incomplete. Please try again.");
+        pieces.push(bytes);
+        offset = result.next;
+      } while (offset < total);
+      const blob=new Blob(pieces, { type:"application/zip" });
       const link=document.createElement("a");
       link.href=URL.createObjectURL(blob);
       link.download="ferrer-accounting-records.zip";
       link.click();
       setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-      showToast("Records and receipt files downloaded. Your workspace was not changed.");
+      showToast("Complete backup, records, and receipt files downloaded. Your workspace was not changed.");
     } catch(error) {
       showToast(error.message||"Could not download the records package.");
     }
@@ -1745,8 +1880,7 @@ async function handleAction(event) {
   if (action === "logout") { await fetch("/api/logout",{method:"POST"});signedInUser="";state=null;loginMarkup(); }
   if (action === "menu") app.querySelector("#sidebar").classList.toggle("open");
   if (action === "manage-accounts") {
-    screen="balance";
-    render();
+    navigateTo("balance");
     app.querySelector("#accountManager")?.scrollIntoView({behavior:"smooth",block:"center"});
   }
   if (action === "modal-close") {modal="";render();}
@@ -1756,7 +1890,7 @@ async function handleAction(event) {
   if (action === "connect-plaid-choice") {modal="connect";render();bindModalEvents();}
   if (action === "add-split") {const lines=readSplitLines();lines.push({category:"Shopping",amount:0});modal.lines=lines;render();bindModalEvents();}
   if (action === "split-save") await saveSplit();
-  if (action === "budget") {modal="budget";render();bindModalEvents();}
+  if (action === "budget") {if(screen!=="settings"){navigateTo("settings");return;}modal="budget";render();bindModalEvents();}
   if (action === "account-add") {modal={type:"account"};render();bindModalEvents();}
   if (action === "transaction-add") {modal="transaction";render();bindModalEvents();}
   if (action === "contribution-add") {modal="contribution";render();bindModalEvents();return;}
@@ -2096,6 +2230,43 @@ function bindModalEvents() {
       form.querySelector("#profileNamesError").textContent = error.message || "Could not save names.";
     } finally { button.disabled = false; }
   });
+  app.querySelector("#workspacePasscodeForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector("button[type='submit']");
+    button.disabled = true;
+    try {
+      const data = new FormData(form);
+      const response = await fetch("/api/workspace/passcode", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ currentPasscode:data.get("currentPasscode"), newPasscode:data.get("newPasscode") }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not change the workspace passcode.");
+      modal = ""; render(); showToast("Workspace passcode changed.");
+    } catch (error) {
+      form.querySelector("#workspacePasscodeError").textContent = error.message || "Could not change the workspace passcode.";
+    } finally { button.disabled = false; }
+  });
+  app.querySelector("#restoreForm")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector("button[type='submit']");
+    button.disabled = true;
+    let restored = false;
+    try {
+      await restoreRequest("confirm", { id: modal.id, version: modal.version, hash: modal.hash, passcode: new FormData(form).get("passcode") });
+      restored = true;
+      modal = "";
+      history.pushState(null, "", "/overview");
+      readPageRoute();
+      await loadState();
+      showToast("Backup restored. Your current passcodes were kept.");
+    } catch (error) {
+      if (restored) {
+        showToast("The backup was restored, but the page could not refresh. Reload to see the restored book.");
+      } else {
+        form.querySelector("#restoreError").textContent = error.message || "Could not restore the backup. Nothing was changed.";
+      }
+    } finally { button.disabled = false; }
+  });
   app.querySelector("#startFreshForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -2274,11 +2445,17 @@ function bindModalEvents() {
     if(!await persist())return;
     modal="";render();showToast("Savings goal saved. No money was moved.");
   });
-  app.querySelector("#budgetForm")?.addEventListener("submit",(event)=>{
+  app.querySelector("#budgetForm")?.addEventListener("submit",async (event)=>{
     event.preventDefault();
     const values=[...app.querySelectorAll(".budget-input")].map((input)=>HouseholdMath.fixedDecimal(input.value,2));
     if(values.reduce((sum,value)=>sum+toCents(value),0)!==10000){showToast("Budget targets must add up to exactly 100%.");return;}
-    state.budget.forEach((item,index)=>item.target=values[index]);persist().then((saved)=>{if(!saved)return;modal="";render();showToast("Household budget targets updated.");});
+    try {
+      const response = await fetch("/api/budget-shares", { method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ targets:values }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not save budget shares.");
+      state.budget = result.budget;
+      modal="";render();showToast("Household budget targets updated.");
+    } catch (error) { showToast(error.message || "Could not save budget shares."); }
   });
   app.querySelectorAll(".budget-input").forEach((input)=>input.addEventListener("input",()=>{
     const total=[...app.querySelectorAll(".budget-input")].reduce((sum,item)=>sum+toCents(item.value),0);

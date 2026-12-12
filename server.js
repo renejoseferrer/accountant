@@ -8,6 +8,7 @@ const ReceiptValidation = require("./lib/receipt-validation.cjs");
 const Classification = require("./lib/classification.cjs");
 const Workspace = require("./lib/workspace.cjs");
 const ArchiveExport = require("./lib/archive-export.cjs");
+const Backup = require("./lib/backup.cjs");
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -18,6 +19,7 @@ const PORT = Number(process.env.PORT || 3000);
 const sessions = new Map();
 const requestContext = new AsyncLocalStorage();
 const plaidItems = new Map();
+const restoreUploads = new Map();
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -390,9 +392,10 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
       if (process.env.NODE_ENV === "production" && !process.env.DEMO_PASSCODE) {
         return send(res, 503, { error: "The workspace owner needs to configure the workspace passcode on the server." });
       }
+      const loginState = readData(true);
       const valid = partner === "Accountant"
-        ? passcode !== expectedPasscode && Workspace.verifyAccountantPasscode(readData(), passcode)
-        : ["Partner A", "Partner B"].includes(partner) && passcode === expectedPasscode;
+        ? !Workspace.verifyWorkspacePasscode(loginState, passcode, expectedPasscode) && Workspace.verifyAccountantPasscode(loginState, passcode)
+        : ["Partner A", "Partner B"].includes(partner) && Workspace.verifyWorkspacePasscode(loginState, passcode, expectedPasscode);
       if (!valid) {
         return send(res, 401, { error: "Choose a profile and enter its passcode." });
       }
@@ -416,6 +419,13 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         Workspace.saveProfileNames(state, input);
         writeData(state, true);
         return send(res, 200, { names: state.profileNames, household: state.household });
+      }
+      if (req.method === "PUT" && url.pathname === "/api/budget-shares") {
+        const input = await body(req);
+        const state = readData(true);
+        Workspace.saveBudget(state, input.targets);
+        writeData(state, true);
+        return send(res, 200, { budget: state.budget });
       }
       if ((url.pathname === "/api/manual-transfers" && req.method === "POST") ||
           (url.pathname.startsWith("/api/manual-transfers/") && ["PUT", "DELETE"].includes(req.method))) {
@@ -441,11 +451,18 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         if (process.env.NODE_ENV === "production" && !process.env.DEMO_PASSCODE) {
           return send(res, 503, { error: "The workspace owner needs to configure the workspace passcode on the server." });
         }
-        if (input.passcode === (process.env.DEMO_PASSCODE || "1234")) {
+        const state = readData(true);
+        if (Workspace.verifyWorkspacePasscode(state, input.passcode, process.env.DEMO_PASSCODE || "1234")) {
           return send(res, 400, { error: "The Accountant passcode must be different from the workspace passcode." });
         }
-        const state = readData(true);
         Workspace.setAccountantPasscode(state, input.passcode);
+        writeData(state, true);
+        return send(res, 200, { ok: true });
+      }
+      if (req.method === "POST" && url.pathname === "/api/workspace/passcode") {
+        const input = await body(req);
+        const state = readData(true);
+        Workspace.changeWorkspacePasscode(state, input.currentPasscode, input.newPasscode, process.env.DEMO_PASSCODE || (process.env.NODE_ENV === "production" ? "" : "1234"));
         writeData(state, true);
         return send(res, 200, { ok: true });
       }
@@ -462,13 +479,12 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         if (process.env.NODE_ENV === "production" && !process.env.DEMO_PASSCODE) {
           return send(res, 503, { error: "The workspace owner needs to configure the workspace passcode on the server." });
         }
-        const expected = Buffer.from(process.env.DEMO_PASSCODE || "1234");
-        const supplied = Buffer.from(typeof passcode === "string" ? passcode : "");
-        if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
+        const previous = readData(true);
+        if (!Workspace.verifyWorkspacePasscode(previous, passcode, process.env.DEMO_PASSCODE || "1234")) {
           return send(res, 401, { error: "The workspace passcode did not match. Nothing was deleted." });
         }
         const seed = JSON.parse(fs.readFileSync(SEED_FILE, "utf8"));
-        const state = Workspace.emptyState(seed, readData());
+        const state = Workspace.emptyState(seed, previous);
         requestContext.getStore().skipActivity = true;
         writeData(state);
         return send(res, 200, { state: publicState(state) });
@@ -503,7 +519,20 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         return send(res, 200, { state: publicState(readData()), user });
       }
       if (req.method === "GET" && url.pathname === "/api/archive") {
-        const archive = ArchiveExport.buildArchive(readData(true));
+        const current = readData(true);
+        const version = crypto.createHash("sha256").update(JSON.stringify(current)).digest("hex");
+        const createdAt = url.searchParams.get("createdAt") || new Date().toISOString();
+        if (Number.isNaN(Date.parse(createdAt))) return send(res, 400, { error: "Invalid backup date." });
+        if (url.searchParams.has("version") && url.searchParams.get("version") !== version) {
+          return send(res, 409, { error: "The book changed during the download. Please download it again." });
+        }
+        const archive = ArchiveExport.buildArchive(current, createdAt);
+        if (url.searchParams.has("offset")) {
+          const offset = Number(url.searchParams.get("offset"));
+          if (!Number.isSafeInteger(offset) || offset < 0 || offset > archive.length) return send(res, 400, { error: "Invalid download position." });
+          const end = Math.min(offset + 1_500_000, archive.length);
+          return send(res, 200, { data: archive.subarray(offset, end).toString("base64"), next: end, total: archive.length, version });
+        }
         res.writeHead(200, {
           "Content-Type": "application/zip",
           "Content-Length": archive.length,
@@ -512,6 +541,57 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
           "X-Content-Type-Options": "nosniff"
         });
         return res.end(archive);
+      }
+      if (req.method === "POST" && url.pathname.startsWith("/api/restore/")) {
+        const input = await body(req);
+        const session = cookieValue(req, "accountant_session");
+        if (url.pathname === "/api/restore/begin") {
+          const count = Number(input.count);
+          if (!Number.isSafeInteger(count) || count < 1 || count > 256) return send(res, 400, { error: "The backup is too large to restore." });
+          for (const [id, upload] of restoreUploads) if (Date.now() - upload.createdAt > 3_600_000) restoreUploads.delete(id);
+          const id = crypto.randomBytes(32).toString("hex");
+          restoreUploads.set(id, { session, count, parts: new Map(), createdAt: Date.now() });
+          return send(res, 200, { id });
+        }
+        const upload = restoreUploads.get(input.id);
+        if (!upload || upload.session !== session || Date.now() - upload.createdAt > 3_600_000) {
+          return send(res, 400, { error: "The backup upload expired. Choose the file again." });
+        }
+        if (url.pathname === "/api/restore/part") {
+          const part = Number(input.part);
+          if (!Number.isSafeInteger(part) || part < 0 || part >= upload.count || typeof input.data !== "string" ||
+              input.data.length > 700_000 || input.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(input.data)) {
+            return send(res, 400, { error: "The backup upload is invalid. Nothing was changed." });
+          }
+          upload.parts.set(part, input.data);
+          return send(res, 200, { ok: true });
+        }
+        if (!["/api/restore/preview", "/api/restore/confirm"].includes(url.pathname)) return send(res, 404, { error: "API route not found." });
+        if (upload.parts.size !== upload.count) return send(res, 400, { error: "The backup upload is incomplete. Nothing was changed." });
+        const bytes = Buffer.concat(Array.from({ length: upload.count }, (_, index) => Buffer.from(upload.parts.get(index), "base64")));
+        const hash = crypto.createHash("sha256").update(bytes).digest("hex");
+        const backup = Backup.readBackup(bytes);
+        const current = readData(true);
+        const version = crypto.createHash("sha256").update(JSON.stringify(current)).digest("hex");
+        if (url.pathname === "/api/restore/preview") {
+          return send(res, 200, { copy: Backup.summary(backup.state), current: Backup.summary(current), createdAt: backup.createdAt, version, hash });
+        }
+        if (!Workspace.verifyWorkspacePasscode(current, input.passcode, process.env.DEMO_PASSCODE || "1234")) {
+          return send(res, 401, { error: "The workspace passcode did not match. Nothing was changed." });
+        }
+        if (input.version !== version) return send(res, 409, { error: "The book changed since the summary. Choose the backup again to review the latest counts." });
+        if (input.hash !== hash) return send(res, 409, { error: "The selected backup changed since the summary. Choose it again." });
+        const restored = Backup.restoreState(current, backup, user);
+        const temp = `${DATA_FILE}.restore-${crypto.randomUUID()}`;
+        try {
+          fs.writeFileSync(temp, JSON.stringify(restored, null, 2), { flag: "wx" });
+          fs.renameSync(temp, DATA_FILE);
+        } catch (error) {
+          if (fs.existsSync(temp)) fs.unlinkSync(temp);
+          throw error;
+        }
+        restoreUploads.delete(input.id);
+        return send(res, 200, { ok: true });
       }
       if (req.method === "GET" && url.pathname.startsWith("/api/receipts/") && url.pathname.endsWith("/file")) {
         const id = decodeURIComponent(url.pathname.split("/").slice(-2)[0]);
@@ -1135,7 +1215,9 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
       return send(res, 404, { error: "API route not found." });
     }
 
-    const requested = url.pathname === "/" ? "/index.html" : decodeURIComponent(url.pathname);
+    const appRoutes = new Set(["/", "/overview", "/balance-sheet", "/smart-ledger", "/budgeting",
+      "/budgeting/expenses", "/budgeting/receipts", "/debts", "/debts/credit-score", "/investments", "/settings"]);
+    const requested = appRoutes.has(url.pathname.replace(/\/+$/, "") || "/") ? "/index.html" : decodeURIComponent(url.pathname);
     const publicFiles = new Set([
       "/index.html",
       "/styles.css",
