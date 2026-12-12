@@ -63,7 +63,7 @@ Expected paydays and bills remain separate from actual balances. The app include
 - Add received pay in Budgeting or Smart Ledger. Choose the usual configured split, all to general savings, or five custom amounts that must add up to the income. Allocations are stored as integer cents and flow into budget targets; existing income allocations are retained.
 - Edit category allocations from Budgeting. Each group must total 100%; covering an overage previews the source and resulting planned amounts, prefers the same share, and records the confirmed change without increasing the total plan.
 - When a receipt item is marked against a high-confidence needs/wants suggestion, confirm the exception before saving; the selected mark and the reason are recorded in Changes by your accountant.
-- Tax, deposits, recycling and environmental fees, bag fees, and negative savings lines are excluded from optional-item, repeat-purchase, and unusual-price flags. Their recorded amounts and marks remain unchanged.
+- Tax, deposits, recycling and environmental fees, bag fees, and negative savings lines remain part of the receipt as recorded.
 - Credit Score is a history and planning view, not a bureau connection. Its estimate is explicitly labeled unofficial; recorded scores can be entered manually.
 - Add investment contributions from Investments. Each is a neutral account-to-account transfer shown in Smart Ledger and Budgeting, not a household expense.
 - Record an opening investment contribution when the money was contributed before the books began. It appears in contribution history and contributed totals without changing investment or cash balances or creating a ledger transfer.
@@ -78,7 +78,7 @@ Expected paydays and bills remain separate from actual balances. The app include
 - A signed-in partner sets the Accountant's separate passcode from Balance Sheet → Accounts before the first Accountant sign-in; it must differ from the workspace passcode. Afterwards, a partner or the signed-in Accountant can replace it. Changes are attributed to the signed-in profile in Changes by your accountant.
 - Under Balance Sheet → Accounts, either partner or the Accountant can edit partner and household display names. Existing records keep their original ownership identifiers, and historic actor names reflect the current display labels.
 - When the Accountant creates income, an itemized expense, a debt payment, a transfer, or a contribution, choose the record owner and matching source account. For transfers, the destination may have a different owner. Account, debt, schedule, and tax-receipt forms also offer an owner choice. The change history records Accountant as the actor.
-- Overview → Accountant Messages contains household notes, flags, and return reminders. A returned task creates a linked refund; a kept task requires a reason.
+- Overview → Accountant Messages contains household notes and return reminders. A returned task creates a linked refund; a kept task requires a reason.
 - Investments shows four non-account setup placeholders until each type is set up. Enter and save room figures on that page; the initial zero is not a verified CRA value.
 - Balance Sheet → Accounts → Start fresh asks for confirmation and then the workspace passcode before permanently removing household data, including receipt proof. It retains the household name, default budget shares, and Accountant passcode.
 - Automatic release resets and test-account cleanup are disabled. Existing household data is not changed by deploying or reading the workspace.

@@ -66,10 +66,6 @@ function normalizeMoneyState(state) {
     }
   };
   (state.accounts || []).forEach((account) => {
-    if (account.id === "visa-j" && account.name === "Visa Rewards" &&
-        account.minimumPayment == null && account.monthlyPayment == null) {
-      account.minimumPayment = 35;
-    }
     ["balance", "startingBalance", "minimumPayment", "monthlyPayment", "limit", "acb", "contributionRoom"].forEach((key) => addCents(account, key));
     if (account.apr !== undefined && account.apr !== null) account.apr = HouseholdMath.fixedDecimal(String(account.apr), 2);
     if (account.allocation) {
@@ -874,10 +870,6 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         }
         if (Array.isArray(update.taxDeductions)) state.taxDeductions = update.taxDeductions.slice(0, 5000);
         if (Array.isArray(update.accounts)) {
-          if (update.accounts.some((account) => account.accountType === "Credit card" &&
-            (account.minimumPayment === undefined || account.minimumPayment === null || account.minimumPayment === ""))) {
-            return send(res, 400, { error: "Credit card accounts require a minimum monthly payment." });
-          }
           const validAccounts = new Set(update.accounts.map((account) => account.id));
           if (update.accounts.length > 500 || update.accounts.some((account) =>
             !account.id || !String(account.name || "").trim() ||
@@ -890,6 +882,7 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
             (account.deadlineDate && !normalizeDate(account.deadlineDate)) ||
             (account.dueDay !== undefined && (!Number.isInteger(Number(account.dueDay)) || Number(account.dueDay) < 1 || Number(account.dueDay) > 31)) ||
             (account.paymentMethod && !["automatic", "manual"].includes(account.paymentMethod)) ||
+            (account.noMinimumPayment !== undefined && typeof account.noMinimumPayment !== "boolean") ||
             (account.paidFromAccountId && !update.accounts.some((source) => source.id === account.paidFromAccountId && source.kind === "cash")) ||
             (account.contributionRoom !== undefined && (!Number.isFinite(Number(account.contributionRoom)) || Number(account.contributionRoom) < 0)) ||
             (account.kind === "liability" &&

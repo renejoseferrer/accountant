@@ -254,6 +254,21 @@ function visibleTransactions() {
   }));
 }
 function amount(accounts) { return sumMoney(accounts.map((account) => account.shownBalance)); }
+function minimumPaymentInfo(account) {
+  if(account.noMinimumPayment===true)return {amountCents:0,estimated:false,missing:false,noMinimum:true};
+  const entered=account.minimumPayment!==undefined&&account.minimumPayment!==null&&account.minimumPayment!==""?account.minimumPayment:
+    account.monthlyPayment!==undefined&&account.monthlyPayment!==null&&account.monthlyPayment!==""?account.monthlyPayment:null;
+  if(entered!==null)return {amountCents:toCents(entered),estimated:false,missing:false,noMinimum:false};
+  const balanceCents=Math.max(0,amountCents(account,"balance"));
+  if(/credit card/i.test(account.accountType||"")&&balanceCents>0){
+    const rate=HouseholdMath.toBasisPoints(account.apr||"0");
+    const monthlyInterest=roundedDivision(balanceCents*rate,120000);
+    const onePercent=roundedDivision(balanceCents,100);
+    const twoPercent=roundedDivision(balanceCents*2,100);
+    return {amountCents:Math.max(monthlyInterest+onePercent,twoPercent,toCents(10)),estimated:true,missing:false,noMinimum:false};
+  }
+  return {amountCents:0,estimated:false,missing:Number(account.balance)>0,noMinimum:false};
+}
 function metrics() {
   const accounts = visibleAccounts();
   const assets = amount(accounts.filter((a) => a.kind !== "liability"));
@@ -283,18 +298,18 @@ function metrics() {
   const liquidRatio = essentials ? liquid / essentials : 0;
   const savingsRate = income ? Math.max(0, subtractMoney(income, expenses) / income * 100) : 0;
   const liabilities = accounts.filter((account) => account.kind === "liability");
-  const missingMinimums = liabilities.filter((account) => account.balance > 0 && !Number(account.minimumPayment ?? account.monthlyPayment));
+  const missingMinimums = liabilities.filter((account) => minimumPaymentInfo(account).missing);
   const monthlyDebtPayments = fromCents(liabilities.reduce((total, account) => {
-    const key = account.minimumPayment !== undefined && account.minimumPayment !== null ? "minimumPayment" : "monthlyPayment";
-    return total + HouseholdMath.shareCents(amountCents(account, key), account.owner, view, jointShare);
+    return total + HouseholdMath.shareCents(minimumPaymentInfo(account).amountCents, account.owner, view, jointShare);
   }, 0));
+  const estimatedMinimums = liabilities.filter((account) => minimumPaymentInfo(account).estimated);
   const dti = grossMonthly ? monthlyDebtPayments / grossMonthly * 100 : 0;
   const nextPayday = state.schedule.filter((s) => s.type === "income" && s.status === "Expected" && dayDiff(s.date) >= 0).sort((a,b)=>a.date.localeCompare(b.date))[0];
   const daysUntilPayday = nextPayday ? dayDiff(nextPayday.date) : 14;
   const dueBeforePay = fromCents(state.schedule.filter((s) => s.type === "bill" && dayDiff(s.date) >= 0 && dayDiff(s.date) <= daysUntilPayday)
     .reduce((total, item) => total + HouseholdMath.shareCents(amountCents(item, "amount"), item.owner, view, jointShare), 0));
   const liquidChecking = amount(accounts.filter((a) => a.kind === "cash" && (a.bucket === "Chequing" || /chequing|checking/i.test(`${a.name} ${a.accountType || ""}`))));
-  return { accounts, assets, liquid, liquidChecking, investments, debt, netWorth: subtractMoney(assets, debt), income, expenses, essentials, debtPaid, invested, generalSavings, basis, liquidRatio, savingsRate, dti, debtAsset: assets ? debt / assets * 100 : 0, grossMonthly, netMonthly, monthlyDebtPayments, missingMinimums, dueBeforePay, safe: subtractMoney(liquidChecking, dueBeforePay), ledger };
+  return { accounts, assets, liquid, liquidChecking, investments, debt, netWorth: subtractMoney(assets, debt), income, expenses, essentials, debtPaid, invested, generalSavings, basis, liquidRatio, savingsRate, dti, debtAsset: assets ? debt / assets * 100 : 0, grossMonthly, netMonthly, monthlyDebtPayments, missingMinimums, estimatedMinimums, dueBeforePay, safe: subtractMoney(liquidChecking, dueBeforePay), ledger };
 }
 function latestCreditScore() {
   const entries = (state.creditScoreHistory || []).slice().sort((a, b) => b.date.localeCompare(a.date));
@@ -309,7 +324,7 @@ function latestCreditScore() {
   const utilization = limits ? revolving / limits : 0;
   const onTimePayments = cards.filter((card) => {
     const key = String(card.name).split(/\s+/)[0].toLowerCase();
-    const minimum = toCents(card.minimumPayment || card.monthlyPayment || 0);
+    const minimum = minimumPaymentInfo(card).amountCents;
     return state.transactions.some((transaction) =>
       transaction.type === "transfer" && transaction.category === "Debt repayment" &&
       transaction.status === "Actual" && transaction.date.startsWith(thisMonth) &&
@@ -325,9 +340,12 @@ function latestCreditScore() {
 function creditCardReminders(days = 30) {
   const today = householdDate();
   return state.accounts.filter((account)=>account.kind==="liability"&&/credit card/i.test(account.accountType||"")&&relevantOwner(account.owner)>0).flatMap((account)=>{
+    const minimum=minimumPaymentInfo(account);
+    const minimumAmount=fromCents(HouseholdMath.shareCents(minimum.amountCents,account.owner,view,jointShare));
+    const minimumText=minimum.estimated?`≈ ${cad(minimumAmount)} estimated minimum`:minimum.noMinimum?"No minimum payment":`${cad(minimumAmount)} minimum`;
     return [
       account.statementDate ? { date:account.statementDate, leadDays:3, text:`${account.name}: pay a few days before the statement date to keep the reported balance low.` } : null,
-      account.dueDate ? { date:account.dueDate, leadDays:3, text:`${account.name}: minimum payment of ${cad(account.minimumPayment||account.monthlyPayment||0)} is due soon.` } : null
+      account.dueDate ? { date:account.dueDate, leadDays:3, text:`${account.name}: ${minimumText} is due soon.` } : null
     ].filter(Boolean).map((reminder)=>{
       const leadDate=(value)=>{const date=new Date(`${value}T12:00:00Z`);date.setUTCDate(date.getUTCDate()-reminder.leadDays);return date.toISOString().slice(0,10);};
       let date=reminder.date;
@@ -420,7 +438,7 @@ function accountantMessagesMarkup() {
   const messages = (state.accountantMessages || []).slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const options = allClassificationItems().filter((item) => item.amountCents > 0).map((item) =>
     `<option value="${esc(JSON.stringify({ transactionId: item.transactionId, index: item.index }))}">${esc(item.merchant)} · ${esc(item.name)} · ${cad(fromCents(item.amountCents))}</option>`).join("");
-  return sectionCard("Accountant Messages", "Notes, flags, and return reminders for the household.", `
+  return sectionCard("Accountant Messages", "Notes and follow-ups from your accountant.", `
     <button class="button small" data-action="message-add">+ Add message</button>
     ${messages.map((message) => {
       const transaction = state.transactions.find((item) => item.id === message.transactionId);
@@ -702,12 +720,14 @@ function accountTable(accounts) {
   if (!accounts.length) return `<div class="empty-state">No accounts have been added.</div>`;
   return `<div class="table-wrap"><table class="account-table mobile-table">${tableHeader(labels)}<tbody>${accounts.map((a) => {
     const monthlyInterest = fromCents(roundedDivision(toCents(a.shownBalance) * HouseholdMath.toBasisPoints(a.apr || "0.00"), 120000));
-    const minimum = a.minimumPayment ?? a.monthlyPayment;
+    const minimum = minimumPaymentInfo(a);
+    const minimumAmount = fromCents(HouseholdMath.shareCents(minimum.amountCents,a.owner,view,jointShare));
+    const minimumLabel = minimum.estimated ? `≈ ${cad(minimumAmount)} estimated minimum` : minimum.noMinimum ? "No minimum payment" : minimum.missing ? "minimum not entered" : `${cad(minimumAmount)} minimum payment`;
     const typeLabel = a.kind === "liability" ? a.accountType || "Debt" : `${a.accountType || a.bucket || "Cash"} · ${a.assetLiquidity || (a.kind === "cash" ? "liquid" : "illiquid")}`;
     const details = a.kind === "liability"
       ? `${String(a.apr || "0.00")}% APR · due ${a.dueDay ? `day ${a.dueDay}` : a.dueDate ? dateLabel(a.dueDate) : "not set"}${/credit card/i.test(a.accountType || "") ? ` · statement ${a.statementDate ? dateLabel(a.statementDate) : "not set"}` : ""}${a.paymentMethod?` · ${a.paymentMethod==="automatic"?"automatic":"by hand"}`:""}`
       : a.kind === "investment" ? `ACB ${cad(sharedAmount(a.acb || 0, a.owner))}` : `•••• ${esc(a.last4 || "—")}`;
-    return `<tr><td data-label="Account"><div class="merchant-cell"><span class="merchant-icon">${a.kind === "liability" ? "↘" : a.kind === "investment" ? "◉" : "▣"}</span><strong>${esc(a.name)}</strong>${a.closed?`<span class="pill">Closed</span>`:""}</div></td><td data-label="Institution">${esc(a.institution)}</td><td data-label="Owner">${esc(displayName(a.owner))}</td><td data-label="Type"><span class="pill">${a.kind === "liability" ? term("Credit Card / Loan", "", `${cad(a.shownBalance)} × ${String(a.apr || "0.00")}% ÷ 12 ≈ ${cad(monthlyInterest)} estimated monthly interest; ${minimum == null ? "minimum not entered" : `${cad(sharedAmount(minimum, a.owner))} minimum payment`}`, { label: typeLabel }) : esc(typeLabel)}</span></td><td data-label="Balance" class="amount">${cad(a.shownBalance)}</td><td data-label="Details">${details}</td><td data-label="Actions"><button class="table-action" data-edit-account="${esc(a.id)}">Edit</button><button class="table-action" data-action="account-close" data-account-id="${esc(a.id)}">${a.closed?"Reopen":"Close"}</button><button class="table-action" data-action="account-remove" data-account-id="${esc(a.id)}">Remove</button></td></tr>`;
+    return `<tr><td data-label="Account"><div class="merchant-cell"><span class="merchant-icon">${a.kind === "liability" ? "↘" : a.kind === "investment" ? "◉" : "▣"}</span><strong>${esc(a.name)}</strong>${a.closed?`<span class="pill">Closed</span>`:""}</div></td><td data-label="Institution">${esc(a.institution)}</td><td data-label="Owner">${esc(displayName(a.owner))}</td><td data-label="Type"><span class="pill">${a.kind === "liability" ? term("Credit Card / Loan", "", `${cad(a.shownBalance)} × ${String(a.apr || "0.00")}% ÷ 12 ≈ ${cad(monthlyInterest)} estimated monthly interest; ${minimumLabel}`, { label: typeLabel }) : esc(typeLabel)}</span></td><td data-label="Balance" class="amount">${cad(a.shownBalance)}</td><td data-label="Details">${details}</td><td data-label="Actions"><button class="table-action" data-edit-account="${esc(a.id)}">Edit</button><button class="table-action" data-action="account-close" data-account-id="${esc(a.id)}">${a.closed?"Reopen":"Close"}</button><button class="table-action" data-action="account-remove" data-account-id="${esc(a.id)}">Remove</button></td></tr>`;
   }).join("")}</tbody></table></div>`;
 }
 function scheduleList(limit = 20, days = null) {
@@ -732,7 +752,7 @@ function debtPaymentRecorded(debt,date) {
   const paidCents=(state.transactions||[]).filter((transaction)=>transaction.type==="transfer"&&transaction.category==="Debt repayment"&&
     transaction.status==="Actual"&&transaction.debtAccountId===debt.id&&transaction.date.startsWith(month))
     .reduce((sum,transaction)=>sum+amountCents(transaction,"amount"),0);
-  const minimum=toCents(debt.minimumPayment??debt.monthlyPayment??0);
+  const minimum=minimumPaymentInfo(debt).amountCents;
   return paidCents>0&&(minimum===0||paidCents>=minimum);
 }
 function upcomingObligations() {
@@ -759,7 +779,8 @@ function upcomingObligations() {
       if(month>11){month=0;year+=1;}
       date=monthlyDateForDay(year,month,dueDay);
     }
-    if(date<=today||dayDiff(date)<=30)due.push({date,name:debt.name,amount:debt.minimumPayment??debt.monthlyPayment??null,owner:debt.owner,accountId:debt.paidFromAccountId,kind:"debt",method:debt.paymentMethod,paid:debtPaymentRecorded(debt,date)});
+    const minimum=minimumPaymentInfo(debt);
+    if(date<=today||dayDiff(date)<=30)due.push({date,name:debt.name,amount:fromCents(minimum.amountCents),estimated:minimum.estimated,noMinimum:minimum.noMinimum,owner:debt.owner,accountId:debt.paidFromAccountId,kind:"debt",method:debt.paymentMethod,paid:debtPaymentRecorded(debt,date)});
   }
   for(const account of state.accounts||[]){
     if(account.kind!=="liability"||account.closed||!relevantOwner(account.owner)||!account.statementDate)continue;
@@ -780,7 +801,7 @@ function upcomingObligationsMarkup(limit=20) {
     const days=dayDiff(item.date);
     const status=item.kind==="statement"?"Statement date":item.kind==="income"?"Expected":item.paid?"Paid this month":days<0?"Overdue":days<=5?"Due soon":"Upcoming";
     const account=state.accounts.find((entry)=>entry.id===item.accountId);
-    const amountText=item.kind==="statement"?"Statement":item.kind==="income"?`+${cad(sharedAmount(item.amount,item.owner))}`:item.amount===null?"Amount not set":cad(sharedAmount(item.amount,item.owner));
+    const amountText=item.kind==="statement"?"Statement":item.kind==="income"?`+${cad(sharedAmount(item.amount,item.owner))}`:item.amount===null?"Amount not set":`${item.estimated?"≈ ":""}${cad(sharedAmount(item.amount,item.owner))}${item.estimated?" estimated":""}`;
     const style=days<0&&!item.paid?"overdue":days<=5&&days>=0?"due-soon":"";
     return `<div class="metric-row ${style}"><span><strong>${esc(item.name)}</strong><small>${dateLabel(item.date)} · ${esc(account?.name||"Paying account not set")} · ${esc(displayName(item.owner))}${item.method?` · ${item.method==="automatic"?"Automatic":"By hand"}`:""}</small></span><strong>${amountText}</strong><span class="pill ${days<0&&!item.paid?"red":days<=5&&days>=0?"amber":item.paid?"green":""}">${esc(status)}</span></div>`;
   }).join("")}</div>`;
@@ -912,7 +933,7 @@ function simulateSnowball(debts, monthlyTarget) {
   const balances=new Map(debts.map((debt)=>[debt.id,toCents(debt.shownBalance)]));
   const paidOffMonths={};
   debts.filter((debt)=>toCents(debt.shownBalance)<=0).forEach((debt)=>{paidOffMonths[debt.id]=0;});
-  const minimums=new Map(debts.map((debt)=>[debt.id,Math.max(0,toCents(sharedAmount(debt.minimumPayment??debt.monthlyPayment??0,debt.owner)))]));
+  const minimums=new Map(debts.map((debt)=>[debt.id,Math.max(0,HouseholdMath.shareCents(minimumPaymentInfo(debt).amountCents,debt.owner,view,jointShare))]));
   const minimumTotal=[...minimums.values()].reduce((sum,value)=>sum+value,0);
   const budget=Math.max(toCents(monthlyTarget),minimumTotal);
   if(![...balances.values()].some((balance)=>balance>0))return {months:0,paidOffMonths,minimumTotal};
@@ -953,9 +974,10 @@ function debtScreen() {
   const payoffDebts = debts;
   const selectedTarget = payoffDebts.filter((account) => toCents(account.shownBalance) > 0)
     .sort((a, b) => toCents(a.shownBalance) - toCents(b.shownBalance))[0];
-  const targetDebt = selectedTarget ? { ...selectedTarget, balance: selectedTarget.shownBalance } : undefined;
-  const rolledMinimums = sumMoney(payoffDebts.filter((debt) => toCents(debt.shownBalance) <= 0).map((debt) => sharedAmount(debt.minimumPayment ?? debt.monthlyPayment ?? 0, debt.owner)));
-  const targetMinimum = sharedAmount(targetDebt?.minimumPayment ?? targetDebt?.monthlyPayment ?? 0, targetDebt?.owner);
+  const targetDebt = selectedTarget;
+  const rolledMinimums = sumMoney(payoffDebts.filter((debt) => toCents(debt.shownBalance) <= 0).map((debt) => fromCents(HouseholdMath.shareCents(minimumPaymentInfo(debt).amountCents,debt.owner,view,jointShare))));
+  const targetMinimumInfo=targetDebt?minimumPaymentInfo(targetDebt):{amountCents:0,estimated:false,missing:false,noMinimum:false};
+  const targetMinimum = fromCents(HouseholdMath.shareCents(targetMinimumInfo.amountCents,targetDebt?.owner,view,jointShare));
   const totalDebt = amount(debts);
   const monthlyMinimums = m.monthlyDebtPayments;
   const debtIncomeLabel = `${cad(m.monthlyDebtPayments)} monthly minimum payments ÷ ${cad(m.grossMonthly)} estimated gross monthly income = ${pct(m.dti,1)}`;
@@ -966,13 +988,14 @@ function debtScreen() {
   const debtFreeMonths=projection.months;
   const debtFreeDate=debtFreeMonths===0?"Debt-free today":debtFreeMonths?projectedMonth(debtFreeMonths):"Not available";
   return `${pageHeading("Make a plan for what you owe", "Debt Snowball", "Pay every minimum, focus extra money on the smallest balance, then roll that payment to the next debt.", `<button class="button" data-action="transaction-add">Record payment</button><button class="button" data-screen="balance">Manage accounts</button><button class="button" data-subpage="credit-score">Credit Score</button><button class="button primary" data-action="debt-tip">How this works</button>`)}
-    <div class="notice">Estimated household debt-free date: <strong>${esc(debtFreeDate)}</strong>${debtFreeMonths?` using a monthly target of ${cad(monthlyTarget)}, the entered minimums, and current APRs; future rate or balance changes will update the estimate.`:"."}${monthlyTarget<monthlyMinimums?` The target is below the known minimums, so the estimate uses ${cad(monthlyMinimums)}.`:""}</div>
-    ${sectionCard("Projected payoff month", "Estimates apply current APRs and entered minimums, with extra directed to the smallest balance. Dates update as recorded balances change.", `<div class="metric-list">${debts.map((debt)=>{const month=projection.paidOffMonths[debt.id];const deadlineMonths=debt.deadlineDate?Math.max(0,Math.ceil(dayDiff(debt.deadlineDate)/30.4375)):null;const missesDeadline=deadlineMonths!==null&&month>deadlineMonths;return `<div class="metric-row ${missesDeadline?"overdue":""}"><span><strong>${esc(debt.name)}</strong><small>${cad(debt.shownBalance)} remaining${debt.deadlineDate?` · deadline ${dateLabel(debt.deadlineDate)}`:""}</small></span><strong>${debt.shownBalance<=0?"Paid off":month!==undefined?projectedMonth(month):"Not available"}${missesDeadline?` · Deadline at risk`:""}</strong></div>`;}).join("")}</div>`) }
-    <div class="grid stats-grid">${statCard("Total debt", cad(totalDebt), `${debts.length} tracked accounts`, "⌁", `${cad(totalDebt)} outstanding`)}${statCard("Monthly minimums", cad(monthlyMinimums), m.missingMinimums.length ? `${m.missingMinimums.length} debt(s) need a minimum payment` : "Includes minimums for every debt", "↘", m.missingMinimums.length ? `${cad(monthlyMinimums)} known minimum payments; incomplete until all missing amounts are entered` : `${cad(monthlyMinimums)} minimum payments across all debts`)}${statCard("Extra snowball amount", cad(snowballExtra), "Added to the current target debt", "↗", `${cad(snowballExtra)} planned extra payment`)}${statCard("Debt-to-Income Ratio", pct(m.dti,1), `Based on ${cad(m.grossMonthly)} estimated gross monthly income`, "÷", debtIncomeLabel)}</div>
+    <div class="notice">Estimated household debt-free date: <strong>${esc(debtFreeDate)}</strong>${debtFreeMonths?` using a monthly target of ${cad(monthlyTarget)}, entered or estimated minimums, and current APRs; future rate or balance changes will update the estimate.`:"."}${monthlyTarget<monthlyMinimums?` The target is below the known minimums, so the estimate uses ${cad(monthlyMinimums)}.`:""}</div>
+    ${sectionCard("Projected payoff month", "Estimates apply entered or estimated minimums, with extra directed to the smallest balance. Dates update as recorded balances change.", `<div class="metric-list">${debts.map((debt)=>{const month=projection.paidOffMonths[debt.id];const deadlineMonths=debt.deadlineDate?Math.max(0,Math.ceil(dayDiff(debt.deadlineDate)/30.4375)):null;const missesDeadline=deadlineMonths!==null&&month>deadlineMonths;return `<div class="metric-row ${missesDeadline?"overdue":""}"><span><strong>${esc(debt.name)}</strong><small>${cad(debt.shownBalance)} remaining${debt.deadlineDate?` · deadline ${dateLabel(debt.deadlineDate)}`:""}</small></span><strong>${debt.shownBalance<=0?"Paid off":month!==undefined?projectedMonth(month):"Not available"}${missesDeadline?` · Deadline at risk`:""}</strong></div>`;}).join("")}</div>`) }
+    <div class="grid stats-grid">${statCard("Total debt", cad(totalDebt), `${debts.length} tracked accounts`, "⌁", `${cad(totalDebt)} outstanding`)}${statCard("Monthly minimums", cad(monthlyMinimums), m.missingMinimums.length ? `${m.missingMinimums.length} debt(s) need a minimum payment` : m.estimatedMinimums.length ? `${m.estimatedMinimums.length} card minimum(s) estimated` : "Includes minimums for every debt", "↘", `${cad(monthlyMinimums)} minimum payments${m.estimatedMinimums.length?`; ${m.estimatedMinimums.length} estimated from card balances`:""}${m.missingMinimums.length?`; incomplete until ${m.missingMinimums.length} missing amount(s) are entered`:""}`)}${statCard("Extra snowball amount", cad(snowballExtra), "Added to the current target debt", "↗", `${cad(snowballExtra)} planned extra payment`)}${statCard("Debt-to-Income Ratio", pct(m.dti,1), `Based on ${cad(m.grossMonthly)} estimated gross monthly income`, "÷", debtIncomeLabel)}</div>
     ${m.missingMinimums.length ? `<div class="notice warning debt-attention">Needs attention: add the required minimum payment for ${m.missingMinimums.map((debt)=>esc(debt.name)).join(", ")}. The displayed total includes all known minimums and is incomplete until these are entered.</div>` : ""}
-    ${sectionCard("Your snowball plan", "Smallest balance first. When a debt is cleared, its minimum payment rolls to the next target.", `<div class="snowball-controls"><label>Sort debts <select class="select" id="debtSort"><option value="snowball" ${debtSort==="snowball"?"selected":""}>Smallest balance (snowball)</option><option value="largest" ${debtSort==="largest"?"selected":""}>Largest balance</option><option value="highest-rate" ${debtSort==="highest-rate"?"selected":""}>Highest interest rate</option></select></label><label>Extra monthly debt amount <input class="input" id="snowballExtra" type="number" min="0" step="0.01" value="${snowballExtra.toFixed(2)}"></label><button class="button small primary" data-action="save-snowball">Save plan</button></div>${targetDebt ? `<div class="snowball-target"><span class="pill green">CURRENT TARGET</span><strong>${esc(targetDebt.name)}</strong><span>${cad(targetDebt.balance)} remaining · ${targetMinimum ? `${cad(targetMinimum)} minimum + ${cad(snowballExtra)} extra${rolledMinimums ? ` + ${cad(rolledMinimums)} rolled from paid-off debts` : ""} = ${cad(sumMoney([targetMinimum,snowballExtra,rolledMinimums]))} planned toward target` : `minimum not set · ${cad(sumMoney([snowballExtra,rolledMinimums]))} extra/rolled amount tracked; enter a minimum payment to calculate the full monthly target`}</span></div>` : `<div class="notice">All non-mortgage debts are paid off. Keep the cash cushion and build your full emergency fund.</div>`}<div class="table-wrap"><table class="mobile-table">${tableHeader(["Order","Debt","Owed to / owner","Balance","Minimum","Paid down","Status"])}<tbody>${debts.length ? debts.map((debt,index)=>{    const beginning=sharedAmount(debt.startingBalance || debt.balance,debt.owner);const paid=Math.max(0,subtractMoney(beginning,debt.shownBalance));const progress=beginning?Math.min(100,paid/beginning*100):100;const current=debt.id===targetDebt?.id;const missing=debt.balance>0&&!Number(debt.minimumPayment??debt.monthlyPayment);return `<tr class="${missing?"needs-attention":""}"><td data-label="Order"><span class="pill ${current?"green":""}">${/mortgage/i.test(debt.accountType||"")?"Later":`#${index+1}`}</span></td><td data-label="Debt"><strong>${esc(debt.name)}</strong><small class="muted" style="display:block;margin-top:3px">${esc(debt.accountType||"Debt")} · ${String(debt.apr||"0.00")}% APR</small></td><td data-label="Owed to / owner">${esc(debt.institution||"Personal loan")} · ${esc(displayName(debt.owner))}</td><td data-label="Balance" class="amount">${cad(debt.shownBalance)}</td><td data-label="Minimum">${missing?`<span class="pill red">Needs attention · <button class="table-action" data-edit-account="${esc(debt.id)}">Set minimum</button></span>`:cad(sharedAmount(debt.minimumPayment ?? debt.monthlyPayment ?? 0,debt.owner))}</td><td data-label="Paid down"><div class="progress"><span style="width:${progress}%"></span></div><small class="muted">${cad(paid)} paid · ${progress.toFixed(0)}%</small></td><td data-label="Status">${missing?`<span class="pill red">Minimum missing</span>`:current?`<span class="pill amber">Snowball target</span>`:debt.balance<=0?`<span class="pill green">Paid off</span>`:`<button class="table-action" data-edit-account="${esc(debt.id)}">Edit</button>`}</td></tr>`}).join(""):`<tr><td colspan="7" class="empty-state">Add a debt to build your payoff plan.</td></tr>`}</tbody></table></div>`)}
+    ${sectionCard("Your snowball plan", "Smallest balance first. When a debt is cleared, its minimum payment rolls to the next target.", `<div class="snowball-controls"><label>Sort debts <select class="select" id="debtSort"><option value="snowball" ${debtSort==="snowball"?"selected":""}>Smallest balance (snowball)</option><option value="largest" ${debtSort==="largest"?"selected":""}>Largest balance</option><option value="highest-rate" ${debtSort==="highest-rate"?"selected":""}>Highest interest rate</option></select></label><label>Extra monthly debt amount <input class="input" id="snowballExtra" type="number" min="0" step="0.01" value="${snowballExtra.toFixed(2)}"></label><button class="button small primary" data-action="save-snowball">Save plan</button></div>${targetDebt ? `<div class="snowball-target"><span class="pill green">CURRENT TARGET</span><strong>${esc(targetDebt.name)}</strong><span>${cad(targetDebt.shownBalance)} remaining · ${targetMinimumInfo.estimated?`≈ ${cad(targetMinimum)} estimated minimum`:targetMinimumInfo.noMinimum?"No minimum payment":targetMinimumInfo.missing?"minimum not set":`${cad(targetMinimum)} minimum`} + ${cad(snowballExtra)} extra${rolledMinimums ? ` + ${cad(rolledMinimums)} rolled from paid-off debts` : ""} = ${cad(sumMoney([targetMinimum,snowballExtra,rolledMinimums]))} planned toward target</span></div>` : `<div class="notice">All non-mortgage debts are paid off. Keep the cash cushion and build your full emergency fund.</div>`}<div class="table-wrap"><table class="mobile-table">${tableHeader(["Order","Debt","Owed to / owner","Balance","Minimum","Paid down","Status"])}<tbody>${debts.length ? debts.map((debt,index)=>{    const beginning=sharedAmount(debt.startingBalance || debt.balance,debt.owner);const paid=Math.max(0,subtractMoney(beginning,debt.shownBalance));const progress=beginning?Math.min(100,paid/beginning*100):100;const current=debt.id===targetDebt?.id;const minimumInfo=minimumPaymentInfo(debt);const missing=minimumInfo.missing;const minimumAmount=fromCents(HouseholdMath.shareCents(minimumInfo.amountCents,debt.owner,view,jointShare));const minimumLabel=minimumInfo.estimated?`≈ ${cad(minimumAmount)} estimated`:minimumInfo.noMinimum?"No minimum":cad(minimumAmount);return `<tr class="${missing?"needs-attention":""}"><td data-label="Order"><span class="pill ${current?"green":""}">${/mortgage/i.test(debt.accountType||"")?"Later":`#${index+1}`}</span></td><td data-label="Debt"><strong>${esc(debt.name)}</strong><small class="muted" style="display:block;margin-top:3px">${esc(debt.accountType||"Debt")} · ${String(debt.apr||"0.00")}% APR</small></td><td data-label="Owed to / owner">${esc(debt.institution||"Personal loan")} · ${esc(displayName(debt.owner))}</td><td data-label="Balance" class="amount">${cad(debt.shownBalance)}</td><td data-label="Minimum">${missing?`<span class="pill red">Needs attention · <button class="table-action" data-edit-account="${esc(debt.id)}">Set minimum</button></span>`:minimumLabel}</td><td data-label="Paid down"><div class="progress"><span style="width:${progress}%"></span></div><small class="muted">${cad(paid)} paid · ${progress.toFixed(0)}%</small></td><td data-label="Status">${missing?`<span class="pill red">Minimum missing</span>`:current?`<span class="pill amber">Snowball target</span>`:debt.shownBalance<=0?`<span class="pill green">Paid off</span>`:`<button class="table-action" data-edit-account="${esc(debt.id)}">Edit</button>`}</td></tr>`}).join(""):`<tr><td colspan="7" class="empty-state">Add a debt to build your payoff plan.</td></tr>`}</tbody></table></div>`) }
     <div class="grid two-col">${debts.map((debt) => {
-      const payment = sharedAmount(debt.monthlyPayment ?? debt.minimumPayment ?? 0, debt.owner);
+      const minimumInfo=minimumPaymentInfo(debt);
+      const payment = fromCents(HouseholdMath.shareCents(minimumInfo.amountCents,debt.owner,view,jointShare));
       const months = projection.paidOffMonths[debt.id];
       const interest = fromCents(roundedDivision(toCents(debt.shownBalance) * HouseholdMath.toBasisPoints(debt.apr || "0.00"), 120000));
       const principal = Math.max(0, subtractMoney(payment, interest));
@@ -982,7 +1005,8 @@ function debtScreen() {
         : payment
           ? `${cad(debt.shownBalance)} balance ÷ ${cad(payment)} monthly payment ≈ ${months} months before future interest.`
           : "Enter a payment to estimate payoff time.";
-      return `<article class="card" style="padding:19px;margin-bottom:16px"><div class="account-head"><div><div class="account-name">${esc(debt.name)}</div><div class="account-sub">${esc(debt.institution||"Personal loan")} · ${esc(displayName(debt.owner))}</div></div><span class="pill ${HouseholdMath.toBasisPoints(debt.apr || "0.00") >= 1200 ? "red" : "amber"}">${String(debt.apr||"0.00")}% APR</span></div><div class="account-value">${cad(debt.shownBalance)}</div><div class="account-sub">${debt.accountType === "Credit card" ? `${cad(shownLimit)} credit limit · ${shownLimit?((debt.shownBalance / shownLimit) * 100).toFixed(0):0}% utilization` : debt.shownBalance<=0?"Paid in full":months?`Estimated payoff in ${months} months`:"Enter a payment to estimate payoff"}</div><div class="metric-list" style="padding:8px 0 0"><div class="metric-row"><span>Next due date</span><strong>${debt.dueDate?dateLabel(debt.dueDate):"Not set"}</strong></div><div class="metric-row"><span>Minimum payment</span><strong>${debt.minimumPayment || debt.monthlyPayment ? cad(payment) : "Not set"}</strong></div><div class="metric-row"><span>${term("Principal vs. Interest", "", payment ? `${cad(payment)} monthly payment = ${cad(principal)} principal + ${cad(interest)} estimated interest` : "Enter a payment to estimate the principal and interest split")}</span><strong>${payment ? `${cad(principal)} / ${cad(interest)}` : "Set payment"}</strong></div><div class="metric-row"><span>${term("Amortization", "", amortizationCalculation)}</span><strong>${months ? `${months} months` : "Not available"}</strong></div><div class="metric-row"><span></span><strong><button class="table-action" data-edit-account="${esc(debt.id)}">Edit debt details</button></strong></div></div></article>`;
+      const minimumLabel=minimumInfo.estimated?`≈ ${cad(payment)} estimated`:minimumInfo.noMinimum?"No minimum payment":minimumInfo.missing?"Not set":cad(payment);
+      return `<article class="card" style="padding:19px;margin-bottom:16px"><div class="account-head"><div><div class="account-name">${esc(debt.name)}</div><div class="account-sub">${esc(debt.institution||"Personal loan")} · ${esc(displayName(debt.owner))}</div></div><span class="pill ${HouseholdMath.toBasisPoints(debt.apr || "0.00") >= 1200 ? "red" : "amber"}">${String(debt.apr||"0.00")}% APR</span></div><div class="account-value">${cad(debt.shownBalance)}</div><div class="account-sub">${debt.accountType === "Credit card" ? `${cad(shownLimit)} credit limit · ${shownLimit?((debt.shownBalance / shownLimit) * 100).toFixed(0):0}% utilization` : debt.shownBalance<=0?"Paid in full":months?`Estimated payoff in ${months} months`:"Enter a payment to estimate payoff"}</div><div class="metric-list" style="padding:8px 0 0"><div class="metric-row"><span>Next due date</span><strong>${debt.dueDate?dateLabel(debt.dueDate):"Not set"}</strong></div><div class="metric-row"><span>Minimum payment</span><strong>${minimumLabel}</strong></div><div class="metric-row"><span>${term("Principal vs. Interest", "", payment ? `${cad(payment)} monthly payment = ${cad(principal)} principal + ${cad(interest)} estimated interest` : "Enter a payment to estimate the principal and interest split")}</span><strong>${payment ? `${cad(principal)} / ${cad(interest)}` : "Set payment"}</strong></div><div class="metric-row"><span>${term("Amortization", "", amortizationCalculation)}</span><strong>${months ? `${months} months` : "Not available"}</strong></div><div class="metric-row"><span></span><strong><button class="table-action" data-edit-account="${esc(debt.id)}">Edit debt details</button></strong></div></div></article>`;
     }).join("")}</div>
     ${sectionCard("How the snowball rolls", "Pay minimums on every debt, then aim your extra amount at the current target. Once it is paid off, its minimum joins your extra amount for the next smallest debt.", `<div class="notice">The snowball favors momentum, not lowest interest cost. Keep all required minimums current; compare the highest-rate view if reducing interest is your priority. Mortgage stays outside Baby Step 2.</div>`)}`;
 }
@@ -1106,6 +1130,7 @@ function categoryPlanModel() {
   };
   const weights = { ...Object.fromEntries(categoryPlanDefaults.map((row)=>[row.id,row.weight])), ...(state.categoryAllocations || {}) };
   const actual = Object.fromEntries(categoryPlanDefaults.map((row)=>[row.id,0]));
+  const incomeCents = Object.values(payShares).reduce((total, cents) => total + cents, 0);
   for (const transaction of state.transactions.filter((item)=>item.status==="Actual" && relevantOwner(item.owner)>0)) {
     if (transaction.type === "expense") {
       const splits = Array.isArray(transaction.splits) && transaction.splits.length ? transaction.splits : [{ category: transaction.category, amount: transaction.amount, classification: transaction.classification }];
@@ -1366,10 +1391,11 @@ function modalMarkup() {
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Tax vault</div><h2>Add a tax-deductible receipt</h2></div><button class="modal-close" data-action="modal-close">×</button></div><form id="taxReceiptForm"><div class="form-row"><label>Merchant</label><input class="input" name="merchant" required></div><div class="grid two-col"><div class="form-row"><label>Category</label><select class="select" name="category"><option>Medical</option><option>Childcare</option><option>Donations</option><option>Union/Work Dues</option></select></div><div class="form-row"><label>Amount (CAD)</label><input class="input" name="amount" required type="number" min=".01" step=".01"></div></div><div class="grid two-col"><div class="form-row"><label>Date</label><input class="input" name="date" type="date" value="${householdDate()}" required></div><div class="form-row"><label>Owner</label><select class="select" name="owner"><option>Partner A</option><option>Partner B</option><option>Joint</option></select></div></div><div class="form-row"><label>Receipt tag</label><input class="input" name="tag" placeholder="e.g. dental receipt"></div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Add receipt</button></div></form></section></div>`;
   }
   if (modal === "debt-help") {
-    const missingMinimums = metrics().missingMinimums.length > 0;
+    const debtMetrics=metrics();
+    const missingMinimums = debtMetrics.missingMinimums.length > 0;
     const minimumMessage = missingMinimums
-      ? "The total includes only entered minimums. It is incomplete until every missing amount is entered."
-      : "The total includes the entered minimums for every tracked debt.";
+      ? `The total includes entered amounts and ${debtMetrics.estimatedMinimums.length} estimated card minimum(s). It is incomplete until every missing amount is entered.`
+      : `The total includes entered minimums${debtMetrics.estimatedMinimums.length?` and ${debtMetrics.estimatedMinimums.length} estimated card minimum(s)`:""} for every tracked debt.`;
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal durable-help"><div class="modal-head"><div><div class="eyebrow">Debt payoff guide</div><h2>How the snowball works</h2></div><button class="modal-close" data-action="modal-close" aria-label="Close explanation">×</button></div><div class="help-content"><p>1. Keep the required minimum payments current on every debt.</p><p>2. Sort non-mortgage debts from the smallest balance to the largest. Put any extra monthly amount toward the smallest balance.</p><p>3. When a debt is fully paid, add its minimum payment to the extra amount aimed at the next debt. ${minimumMessage}</p><p>The snowball can build momentum, but paying the highest-interest debt first may cost less interest. Compare both views and keep enough cash for upcoming needs.</p></div><div class="modal-actions"><button class="button primary" data-action="modal-close">Got it</button></div></section></div>`;
   }
   if (modal === "balance") {
@@ -2040,13 +2066,24 @@ function bindModalEvents() {
     const linkedCash=state.accounts.filter((account)=>account.kind==="cash"&&!account.closed);
     const debtFields=document.createElement("div");
     debtFields.className="debt-reminder-fields";
-    debtFields.innerHTML=`<div class="grid two-col"><div class="form-row"><label>Due day of month (optional)</label><input class="input" name="dueDay" type="number" min="1" max="31" value="${esc(account?.dueDay??"")}"></div><div class="form-row"><label>Payment method</label><select class="select" name="paymentMethod"><option value="">Not set</option><option value="automatic">Automatic withdrawal</option><option value="manual">Paid by hand</option></select></div></div><div class="grid two-col"><div class="form-row"><label>Paying account</label><select class="select" name="paidFromAccountId"><option value="">Not set</option>${linkedCash.map((account)=>`<option value="${esc(account.id)}">${esc(account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div><div class="form-row"><label>Hard payoff deadline (optional)</label><input class="input" name="deadlineDate" type="date"></div></div>`;
+    debtFields.innerHTML=`<div class="grid two-col"><div class="form-row"><label>Due day of month (optional)</label><input class="input" name="dueDay" type="number" min="1" max="31" value="${esc(account?.dueDay??"")}"></div><div class="form-row"><label>Payment method</label><select class="select" name="paymentMethod"><option value="">Not set</option><option value="automatic">Automatic withdrawal</option><option value="manual">Paid by hand</option></select></div></div><div class="grid two-col"><div class="form-row"><label>Paying account</label><select class="select" name="paidFromAccountId"><option value="">Not set</option>${linkedCash.map((account)=>`<option value="${esc(account.id)}">${esc(account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div><div class="form-row"><label>Hard payoff deadline (optional)</label><input class="input" name="deadlineDate" type="date"></div></div><div class="form-row no-minimum-field"><label><input type="checkbox" name="noMinimumPayment" ${account?.noMinimumPayment===true?"checked":""}> No minimum payment (personal debts or no-pay plans)</label></div>`;
     const notice=accountForm.querySelector(".notice");
     if(notice)notice.before(debtFields);else accountForm.append(debtFields);
     debtFields.querySelector("[name='paymentMethod']").value=account?.paymentMethod||"";
     debtFields.querySelector("[name='paidFromAccountId']").value=account?.paidFromAccountId||"";
     debtFields.querySelector("[name='deadlineDate']").value=account?.deadlineDate||"";
-    const updateDebtVisibility=()=>{debtFields.hidden=!debtTypes.includes(accountType.value);};
+    const noMinimumField=debtFields.querySelector(".no-minimum-field");
+    const noMinimumInput=debtFields.querySelector("[name='noMinimumPayment']");
+    const minimumInput=accountForm.querySelector("#minimumPaymentInput");
+    const updateDebtVisibility=()=>{
+      debtFields.hidden=!debtTypes.includes(accountType.value);
+      const creditCard=accountType.value==="Credit card";
+      noMinimumField.hidden=creditCard;
+      if(creditCard)noMinimumInput.checked=false;
+      minimumInput.disabled=noMinimumInput.checked&&!creditCard;
+      if(noMinimumInput.checked)minimumInput.value="";
+    };
+    noMinimumInput.addEventListener("change",updateDebtVisibility);
     accountType.addEventListener("change",updateDebtVisibility);
     updateDebtVisibility();
   }
@@ -2104,9 +2141,8 @@ function bindModalEvents() {
   const minimumInput=app.querySelector("#minimumPaymentInput");
   const setMinimumRequirement=()=>{
     if(!accountType||!minimumInput)return;
-    const required=accountType.value==="Credit card";
-    minimumInput.required=required;
-    app.querySelector("#minimumRequiredHint").textContent=required?"(required for credit cards)":"";
+    minimumInput.required=false;
+    app.querySelector("#minimumRequiredHint").textContent=accountType.value==="Credit card"?"(optional; estimate used if blank)":"";
   };
   accountType?.addEventListener("change",setMinimumRequirement);
   setMinimumRequirement();
@@ -2556,6 +2592,7 @@ async function saveAccount(event) {
   const aprText=String(data.get("apr")||"0").trim();
   const minimumRaw=String(data.get("minimumPayment")||"").trim();
   const minimumPayment=minimumRaw===""?null:Number(minimumRaw);
+  const noMinimumPayment=kind==="liability"&&accountType!=="Credit card"&&data.get("noMinimumPayment")==="on";
   const limit=Number(data.get("limit")||0);
   const acb=Number(data.get("acb")||0);
   const contributionRoomRaw=String(data.get("contributionRoom")||"").trim();
@@ -2567,7 +2604,6 @@ async function saveAccount(event) {
   if([balance,startingBalance,limit,acb,...(contributionRoom===null?[]:[contributionRoom])].some(value=>!Number.isFinite(value)||value<0)||(minimumPayment!==null&&(!Number.isFinite(minimumPayment)||minimumPayment<0))||
     (dueDay!==undefined&&(!Number.isInteger(dueDay)||dueDay<1||dueDay>31))||
     (kind==="liability"&&!HouseholdMath.isNonNegativeDecimal(aprText,2))){showToast("Balances, payments, limits, and rates must be non-negative numbers with rates up to two decimal places.");return;}
-  if(accountType==="Credit card"&&minimumPayment===null){showToast("Enter the credit card’s required minimum monthly payment.");app.querySelector("#minimumPaymentInput")?.focus();return;}
   const paidFromAccountId=String(data.get("paidFromAccountId")||"")||undefined;
   if(paidFromAccountId&&!state.accounts.some((account)=>account.id===paidFromAccountId&&account.kind==="cash"&&!account.closed)){
     showToast("Choose an open cash account for the debt payment.");return;
@@ -2582,7 +2618,7 @@ async function saveAccount(event) {
     ...(kind==="cash"?{assetLiquidity:"liquid"}:kind==="investment"?{assetLiquidity:"illiquid"}:{}),
     ...(kind==="cash"?{bucket:accountType==="Emergency fund"?"Emergency":accountType==="Savings"?"Savings":"Chequing"}:{}),
     ...(kind==="investment"?{acb:roundMoney(acb),manual:true,allocation:existing?.allocation||{Equities:50,ETFs:25,Bonds:20,Cash:5}}:{}),
-    ...(kind==="liability"?{startingBalance:roundMoney(Math.max(balance,startingBalance)),apr:fixedApr,minimumPayment:minimumPayment===null?undefined:roundMoney(minimumPayment),monthlyPayment:minimumPayment===null?undefined:roundMoney(minimumPayment),limit:roundMoney(limit),dueDate:String(data.get("dueDate")||""),dueDay,paymentMethod,paidFromAccountId,deadlineDate,statementDate:String(data.get("statementDate")||"")}:{}),
+    ...(kind==="liability"?{startingBalance:roundMoney(Math.max(balance,startingBalance)),apr:fixedApr,minimumPayment:noMinimumPayment||minimumPayment===null?undefined:roundMoney(minimumPayment),monthlyPayment:noMinimumPayment||minimumPayment===null?undefined:roundMoney(minimumPayment),noMinimumPayment,limit:roundMoney(limit),dueDate:String(data.get("dueDate")||""),dueDay,paymentMethod,paidFromAccountId,deadlineDate,statementDate:String(data.get("statementDate")||"")}:{}),
     ...(kind==="investment"&&contributionRoom!==null?{contributionRoom:roundMoney(contributionRoom)}:{}),
     ...(existing?{}:{manual:true})
   };
