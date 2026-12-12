@@ -203,6 +203,7 @@ function nextOccurrence(dateValue, cadence) {
 function forecastOccurrences(days = 90) {
   const occurrences = [];
   for (const item of state.schedule) {
+    if (item.active === false) continue;
     if (relevantOwner(item.owner) <= 0) continue;
     let date = item.date;
     let status = item.status;
@@ -404,38 +405,6 @@ function allClassificationItems() {
   }
   return items;
 }
-function classificationFlags(item) {
-  const flags = [];
-  const name = item.name || item.merchant;
-  const itemText = normalizeClassText(name);
-  const receiptCharge = Boolean(item.receiptId) && HouseholdMath.isReceiptCharge(item);
-  if (!receiptCharge && item.classification === "Essentials" &&
-      (/^(dining|eating out|entertainment|shopping|subscriptions|other)$/.test(normalizeClassText(item.category)) ||
-        /\b(candy|chocolate|soda|pop|chips|cookies|cake|ice cream|beer|wine|alcohol|treat|snack|dessert|toy|game|movie|entertainment|makeup|luxury)\b/.test(itemText))) {
-    flags.push("This looks optional, but it is marked Essentials. Confirm the need or move it to Wants.");
-  }
-  const prior = !receiptCharge && allClassificationItems().find((candidate) => candidate !== item &&
-    !(candidate.receiptId && HouseholdMath.isReceiptCharge(candidate)) &&
-    candidate.transactionId !== item.transactionId && normalizeClassText(candidate.name) === itemText &&
-    Math.abs((new Date(`${item.date}T12:00:00Z`) - new Date(`${candidate.date}T12:00:00Z`)) / 86400000) <= 7);
-  if (prior) flags.push(`A similar item was bought within 7 days (on ${prior.date}).`);
-  const stock = (state.homeStock || []).find((entry) => normalizeClassText(entry.name) === itemText);
-  if (stock && Number(stock.quantity) >= 3) flags.push(`Home stock already lists ${stock.quantity} ${stock.name}.`);
-  if (stock?.expiryDate && /\b(milk|bread|egg|eggs|yogurt|cheese|lettuce|spinach|berry|berries|fruit|vegetable|produce|chicken|fish|meat|dairy)\b/.test(itemText)) {
-    const days = dayDiff(stock.expiryDate);
-    if (days >= 0 && days <= 3) flags.push(`${stock.name} already at home expires within 3 days (${stock.expiryDate}).`);
-  }
-  const prices = receiptCharge ? [] : allClassificationItems().filter((candidate) => candidate.transactionId !== item.transactionId &&
-    !(candidate.receiptId && HouseholdMath.isReceiptCharge(candidate)) &&
-    normalizeClassText(candidate.name) === itemText && candidate.amountCents > 0).map((candidate) => candidate.amountCents);
-  if (prices.length) {
-    const usual = Math.round(prices.reduce((sum, value) => sum + value, 0) / prices.length);
-    if (item.amountCents >= Math.ceil(usual * 1.5) && item.amountCents - usual >= 100) {
-      flags.push(`This costs ${cad(fromCents(item.amountCents))}; usual recorded price is ${cad(fromCents(usual))}.`);
-    }
-  }
-  return flags;
-}
 function needsClassificationReview(item) {
   return !["Essentials", "Wants"].includes(item.classification) ||
     item.classificationConfirmed !== true || item.classificationConfidence === "low";
@@ -446,20 +415,6 @@ function classificationReviewMarkup() {
   const pending = allClassificationItems().filter(needsClassificationReview);
   const rows = pending.map((item, index) => `<label class="classification-review-row"><input type="checkbox" class="classification-select" data-transaction-id="${esc(item.transactionId)}" ${item.index === null ? "" : `data-item-index="${item.index}"`}><span><strong>${esc(item.name)}</strong><small>${esc(item.merchant)} · ${categoryLabel(item.category)} · ${cad(fromCents(item.amountCents))} · Suggestion: ${markLabel(item.classification)} (${esc(item.classificationSource || "review")})</small></span></label>`).join("");
   return sectionCard("Classification review", "Confirm suggestions, or select several items and apply a shared category and/or mark.", `${pending.length ? `<div class="classification-review-list">${rows}</div><div class="classification-bulk"><select class="select" id="bulkCategory"><option value="">Keep category</option>${classifyCategories.map((item) => `<option value="${esc(item)}">${esc(categoryLabel(item))}</option>`).join("")}</select><select class="select" id="bulkMark"><option value="">Keep mark</option><option>Essentials</option><option>Wants</option></select><input class="input" id="bulkReason" placeholder="Reason for changes" value="Confirmed classification suggestion"><button type="button" class="button primary" data-action="classification-bulk">Apply to selected</button></div>` : `<div class="empty-state">No items are waiting for classification review.</div>`}`);
-}
-function flagsMarkup() {
-  const flagged = allClassificationItems().flatMap((item) => classificationFlags(item).map((reason) => ({ item, reason })));
-  for (const transaction of state.transactions.filter((item) => item.type === "expense" && item.status === "Actual" && item.receiptMatchRole !== "bank-record")) {
-    const receipt = receiptForTransaction(transaction);
-    if (!receipt?.hasAttachment) flagged.push({ item: { name: transaction.merchant, merchant: transaction.merchant, date: transaction.date, transactionId: transaction.id, index: null, amountCents: amountCents(transaction, "amount"), category: transaction.category, classification: transaction.classification }, reason: "No receipt proof is attached to this expense." });
-  }
-  return sectionCard("Accountant flags", "Advice only—flags never change a mark or a total.", flagged.length
-    ? `<div class="flag-list">${flagged.map(({ item, reason }) => {
-      const id = JSON.stringify([item.transactionId, item.index, reason]);
-      const status = state.accountantFlags?.[id]?.status || "open";
-      return `<article class="flag-card"><div><strong>${esc(item.name)}</strong><small>${esc(item.merchant)} · ${dateLabel(item.date)} · ${cad(fromCents(item.amountCents))} · ${esc(categoryLabel(item.category))} / ${esc(markLabel(item.classification))} · ${esc(status)}</small><p>${esc(reason)}</p></div><div class="flag-action"><button type="button" class="button small" data-action="flag-status" data-flag-id="${esc(id)}" data-status="${status === "open" ? "dealt with" : "open"}">${status === "open" ? "Mark dealt with" : "Reopen"}</button><input class="input return-by-input" type="date" aria-label="Return by date"><button type="button" class="button small" data-action="return-task-create" data-transaction-id="${esc(item.transactionId)}" ${item.index === null ? "" : `data-item-index="${item.index}"`}>Consider return</button></div></article>`;
-    }).join("")}</div>`
-    : `<div class="empty-state">No accountant flags for the current household records.</div>`);
 }
 function accountantMessagesMarkup() {
   const messages = (state.accountantMessages || []).slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -473,7 +428,6 @@ function accountantMessagesMarkup() {
       const status = state.accountantFlags?.[flagId]?.status || "open";
       return `<article class="flag-card"><div><strong>${esc(message.title)}</strong><small>${householdTimestampLabel(message.createdAt)} · ${esc(displayName(message.author))}${message.kind === "flag" ? ` · Flag ${esc(status)}${transaction ? ` · ${esc(transaction.merchant)} · ${dateLabel(transaction.date)} · ${cad(transaction.amount)}` : " · Record no longer available"}` : ""}</small><p>${esc(message.body)}</p></div><div class="flag-action">${message.kind === "flag" ? `<button class="button small" data-action="flag-status" data-flag-id="${esc(flagId)}" data-status="${status === "open" ? "dealt with" : "open"}">${status === "open" ? "Mark dealt with" : "Reopen"}</button>` : ""}<button class="button small" data-action="message-edit" data-message-id="${esc(message.id)}">Edit</button><button class="button small" data-action="message-delete-ask" data-message-id="${esc(message.id)}">Delete</button></div></article>`;
     }).join("") || `<div class="empty-state">No accountant messages yet.</div>`}
-    ${flagsMarkup()}
     <form id="returnTaskForm" class="classification-bulk"><label>Expense item <select class="select" name="item" required><option value="">Choose an expense item</option>${options}</select></label><label>Return by <input class="input" type="date" name="returnBy"></label><button class="button small primary" type="submit">Add a task</button></form>
     ${returnTasksMarkup()}`);
 }
@@ -591,8 +545,7 @@ function transactionRow(t) {
   const classified=allClassificationItems().filter((item)=>item.transactionId===t.id);
   const essentialsCents=classified.filter((item)=>item.classification==="Essentials").reduce((sum,item)=>sum+item.amountCents,0);
   const wantsCents=classified.filter((item)=>item.classification==="Wants").reduce((sum,item)=>sum+item.amountCents,0);
-  const flagCount=classified.reduce((sum,item)=>sum+classificationFlags(item).length,0);
-  const classSummary=classified.length?`<small class="classification-row-summary">${cad(fromCents(essentialsCents))} Essentials · ${cad(fromCents(wantsCents))} Wants${flagCount?` · ${flagCount} flag(s)`:""}</small>`:"";
+  const classSummary=classified.length?`<small class="classification-row-summary">${cad(fromCents(essentialsCents))} Essentials · ${cad(fromCents(wantsCents))} Wants</small>`:"";
   const payShares=t.payAllocationCents?`<small class="classification-row-summary">Pay assigned: ${Object.entries(t.payAllocationCents).map(([share,cents])=>`${esc(share)} ${cad(fromCents(HouseholdMath.shareCents(cents,t.owner,view,jointShare)))}`).join(" · ")}</small>`:"";
   const importRemove = t.note === "CSV import" ? `<button type="button" class="table-action" data-action="import-delete" data-transaction-id="${esc(t.id)}">Remove import</button>` : "";
   const manualActions = t.manualTransfer === true
@@ -711,7 +664,6 @@ function overviewScreen() {
   const currentLiabilities = amount(liabilities.filter((account) => /credit card/i.test(account.accountType || "")));
   const longTermLiabilities = subtractMoney(m.debt, currentLiabilities);
   const latestScore = latestCreditScore();
-  const cardReminders = creditCardReminders(30);
   return `${pageHeading(todayLabel, `Good evening, ${esc(displayName(signedInUser))}.`, "Here’s your household money at a glance.", `<button class="button" data-modal="import">Import statement</button>`)}
     <div class="grid stats-grid">
       ${statCard("Net Worth", cad(m.netWorth), state.history.length ? "Assets less liabilities" : "No history recorded yet", "↗", `${cad(m.assets)} − ${cad(m.debt)} = ${cad(m.netWorth)}`)}
@@ -721,7 +673,7 @@ function overviewScreen() {
     </div>
     <div class="grid content-grid"><section class="card chart-card"><div class="card-header"><div><h2>Net Worth History</h2><p>Household assets less liabilities · last 6 months</p></div><span class="pill green">Six-month view</span></div>${chartMarkup()}</section><section class="card breakdown-card"><div class="card-header"><div><h2>Assets Ownership</h2><p>One shared view, no double-counting</p></div><button class="button small" data-screen="balance">Details</button></div>${ownerBreakdown()}</section></div>
     <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Monthly Plan</h2><p>Read-only summary · actuals are month-to-date and targets are full-month equivalents from expected pay (${budgetSplitLabel()}).</p></div><button class="button small" data-screen="budgeting">Open Budgeting</button></div>${budgetMarkup()}</section>${accountantMessagesMarkup()}</div>
-    <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>What's Ahead</h2><p>Expected paydays and bills in the next 30 days are excluded from today's balances.</p></div><button class="button small" data-screen="budgeting">Open schedule</button></div>${scheduleList(4, 30)}${cardReminders.length?`<div class="metric-list">${cardReminders.map((item)=>`<div class="metric-row"><span>${esc(item.text)}</span><strong>${dateLabel(item.date)}</strong></div>`).join("")}</div>`:""}</section><section class="card section-card credit-score-summary"><div class="section-title-row"><div><h2>Credit Score</h2><p class="muted" style="font-size:11px;margin:5px 0 0">${latestScore.unavailable ? "No score or credit cards recorded" : latestScore.estimated ? "Estimate — not your official score" : `Latest recorded score · ${dateLabel(latestScore.date)}`}</p></div><button class="button small" data-screen="debts" data-credit-score="true">Details</button></div><div class="credit-score-value">${latestScore.score}<span>${latestScore.direction}</span></div></section></div>
+    <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>What's Ahead</h2><p>Due dates, overdue payments, statements, and expected paydays. Planning only; nothing is paid automatically.</p></div><button class="button small" data-screen="budgeting">Open schedule</button></div>${upcomingObligationsMarkup(12)}</section><section class="card section-card credit-score-summary"><div class="section-title-row"><div><h2>Credit Score</h2><p class="muted" style="font-size:11px;margin:5px 0 0">${latestScore.unavailable ? "No score or credit cards recorded" : latestScore.estimated ? "Estimate — not your official score" : `Latest recorded score · ${dateLabel(latestScore.date)}`}</p></div><button class="button small" data-screen="debts" data-credit-score="true">Details</button></div><div class="credit-score-value">${latestScore.score}<span>${latestScore.direction}</span></div></section></div>
     `;
 }
 function balanceScreen() {
@@ -753,14 +705,150 @@ function accountTable(accounts) {
     const minimum = a.minimumPayment ?? a.monthlyPayment;
     const typeLabel = a.kind === "liability" ? a.accountType || "Debt" : `${a.accountType || a.bucket || "Cash"} · ${a.assetLiquidity || (a.kind === "cash" ? "liquid" : "illiquid")}`;
     const details = a.kind === "liability"
-      ? `${String(a.apr || "0.00")}% APR · due ${a.dueDate ? dateLabel(a.dueDate) : "not set"}${/credit card/i.test(a.accountType || "") ? ` · statement ${a.statementDate ? dateLabel(a.statementDate) : "not set"}` : ""}`
+      ? `${String(a.apr || "0.00")}% APR · due ${a.dueDay ? `day ${a.dueDay}` : a.dueDate ? dateLabel(a.dueDate) : "not set"}${/credit card/i.test(a.accountType || "") ? ` · statement ${a.statementDate ? dateLabel(a.statementDate) : "not set"}` : ""}${a.paymentMethod?` · ${a.paymentMethod==="automatic"?"automatic":"by hand"}`:""}`
       : a.kind === "investment" ? `ACB ${cad(sharedAmount(a.acb || 0, a.owner))}` : `•••• ${esc(a.last4 || "—")}`;
     return `<tr><td data-label="Account"><div class="merchant-cell"><span class="merchant-icon">${a.kind === "liability" ? "↘" : a.kind === "investment" ? "◉" : "▣"}</span><strong>${esc(a.name)}</strong>${a.closed?`<span class="pill">Closed</span>`:""}</div></td><td data-label="Institution">${esc(a.institution)}</td><td data-label="Owner">${esc(displayName(a.owner))}</td><td data-label="Type"><span class="pill">${a.kind === "liability" ? term("Credit Card / Loan", "", `${cad(a.shownBalance)} × ${String(a.apr || "0.00")}% ÷ 12 ≈ ${cad(monthlyInterest)} estimated monthly interest; ${minimum == null ? "minimum not entered" : `${cad(sharedAmount(minimum, a.owner))} minimum payment`}`, { label: typeLabel }) : esc(typeLabel)}</span></td><td data-label="Balance" class="amount">${cad(a.shownBalance)}</td><td data-label="Details">${details}</td><td data-label="Actions"><button class="table-action" data-edit-account="${esc(a.id)}">Edit</button><button class="table-action" data-action="account-close" data-account-id="${esc(a.id)}">${a.closed?"Reopen":"Close"}</button><button class="table-action" data-action="account-remove" data-account-id="${esc(a.id)}">Remove</button></td></tr>`;
   }).join("")}</tbody></table></div>`;
 }
 function scheduleList(limit = 20, days = null) {
   const rows = forecastOccurrences(days ?? 90).slice(0, limit);
-  return rows.map((item) => `<div class="forecast-item"><div class="forecast-date">${dateLabel(item.date)}</div><div><div class="forecast-name">${esc(item.name)}</div><div class="forecast-meta">${esc(item.cadence)} · ${esc(displayName(item.owner))}</div></div><div class="forecast-amount ${item.type === "income" ? "trend" : ""}">${item.type === "income" ? "+" : "−"}${cad(sharedAmount(item.amount, item.owner))}</div><div style="text-align:right"><span class="pill ${item.status === "Actual / Cleared" ? "green" : "amber"}">${esc(item.status)}</span><div><button class="table-action" data-edit-schedule="${esc(item.id)}">Edit</button><button class="table-action" data-action="schedule-delete" data-schedule-id="${esc(item.id)}">Remove</button></div></div></div>`).join("") || `<div class="empty-state">No scheduled items for this view.</div>`;
+  return rows.map((item) => `<div class="forecast-item"><div class="forecast-date">${dateLabel(item.date)}</div><div><div class="forecast-name">${esc(item.name)}</div><div class="forecast-meta">${esc(item.cadence)} · ${esc(displayName(item.owner))}</div></div><div class="forecast-amount ${item.type === "income" ? "trend" : ""}">${item.type === "income" ? "+" : "−"}${cad(sharedAmount(item.amount, item.owner))}</div><div style="text-align:right"><span class="pill ${item.status === "Actual / Cleared" ? "green" : "amber"}">${esc(item.status)}</span><div><button class="table-action" data-edit-schedule="${esc(item.id)}">Edit</button>${item.type==="bill"?`<button class="table-action" data-action="schedule-end" data-schedule-id="${esc(item.id)}">End bill</button>`:`<button class="table-action" data-action="schedule-delete" data-schedule-id="${esc(item.id)}">Remove</button>`}</div></div></div>`).join("") || `<div class="empty-state">No scheduled items for this view.</div>`;
+}
+function recurringBillsMarkup() {
+  const bills=(state.schedule||[]).filter((item)=>item.type==="bill"&&relevantOwner(item.owner)>0);
+  if(!bills.length)return `<div class="empty-state">No repeating bills have been added.</div>`;
+  return `<div class="metric-list">${bills.map((bill)=>{
+    const account=state.accounts.find((item)=>item.id===bill.paidFromAccountId);
+    const label=bill.active===false?"Ended":`${bill.fixedVariable||"Not marked"} · ${bill.paymentMethod==="automatic"?"Automatic withdrawal":bill.paymentMethod==="manual"?"Paid by hand":"Payment method not set"}`;
+    return `<div class="metric-row ${bill.active===false?"muted":""}"><span><strong>${esc(bill.name)}</strong><small>${dateLabel(bill.date)} · day ${bill.dueDay||new Date(`${bill.date}T12:00:00Z`).getUTCDate()} · ${esc(displayName(bill.owner))} · ${esc(account?.name||"Paying account not set")}</small></span><span>${cad(sharedAmount(bill.amount,bill.owner))}</span><span class="pill ${bill.active===false?"":"amber"}">${esc(label)}</span><span><button class="table-action" data-edit-schedule="${esc(bill.id)}">Edit</button>${bill.active===false?"":`<button class="table-action" data-action="schedule-end" data-schedule-id="${esc(bill.id)}">End bill</button>`}</span></div>`;
+  }).join("")}</div>`;
+}
+function monthlyDateForDay(year,month,day) {
+  const lastDay=new Date(Date.UTC(year,month+1,0)).getUTCDate();
+  return `${String(year).padStart(4,"0")}-${String(month+1).padStart(2,"0")}-${String(Math.min(day,lastDay)).padStart(2,"0")}`;
+}
+function debtPaymentRecorded(debt,date) {
+  const month=date.slice(0,7);
+  const paidCents=(state.transactions||[]).filter((transaction)=>transaction.type==="transfer"&&transaction.category==="Debt repayment"&&
+    transaction.status==="Actual"&&transaction.debtAccountId===debt.id&&transaction.date.startsWith(month))
+    .reduce((sum,transaction)=>sum+amountCents(transaction,"amount"),0);
+  const minimum=toCents(debt.minimumPayment??debt.monthlyPayment??0);
+  return paidCents>0&&(minimum===0||paidCents>=minimum);
+}
+function upcomingObligations() {
+  const today=householdDate();
+  const todayDate=new Date(`${today}T12:00:00Z`);
+  const due=[];
+  for(const item of state.schedule||[]){
+    if(item.type!=="bill"||item.active===false||relevantOwner(item.owner)<=0)continue;
+    let date=item.date;
+    if(item.status==="Actual / Cleared"){
+      date=nextOccurrence(date,item.cadence);
+      while(date<today)date=nextOccurrence(date,item.cadence);
+    }
+    if(date<=today||dayDiff(date)<=30)due.push({date,name:item.name,amount:item.amount,owner:item.owner,accountId:item.paidFromAccountId,kind:"bill",method:item.paymentMethod});
+  }
+  for(const debt of state.accounts||[]){
+    if(debt.kind!=="liability"||debt.closed||Number(debt.balance)<=0||relevantOwner(debt.owner)<=0)continue;
+    const dueDay=Number(debt.dueDay)||Number(debt.dueDate?.slice(8,10));
+    if(!Number.isInteger(dueDay)||dueDay<1||dueDay>31)continue;
+    let year=todayDate.getUTCFullYear(),month=todayDate.getUTCMonth();
+    let date=monthlyDateForDay(year,month,dueDay);
+    if(debtPaymentRecorded(debt,date)){
+      month+=1;
+      if(month>11){month=0;year+=1;}
+      date=monthlyDateForDay(year,month,dueDay);
+    }
+    if(date<=today||dayDiff(date)<=30)due.push({date,name:debt.name,amount:debt.minimumPayment??debt.monthlyPayment??null,owner:debt.owner,accountId:debt.paidFromAccountId,kind:"debt",method:debt.paymentMethod,paid:debtPaymentRecorded(debt,date)});
+  }
+  for(const account of state.accounts||[]){
+    if(account.kind!=="liability"||account.closed||!relevantOwner(account.owner)||!account.statementDate)continue;
+    const day=Number(account.statementDate.slice(8,10));
+    if(!Number.isInteger(day))continue;
+    let year=todayDate.getUTCFullYear(),month=todayDate.getUTCMonth();
+    let date=monthlyDateForDay(year,month,day);
+    if(date<today){month+=1;if(month>11){month=0;year+=1;}date=monthlyDateForDay(year,month,day);}
+    if(dayDiff(date)<=30)due.push({date,name:`${account.name} statement`,amount:0,owner:account.owner,kind:"statement"});
+  }
+  const paydays=forecastOccurrences(30).filter((item)=>item.type==="income").map((item)=>({...item,kind:"income",name:`${item.name} (payday)`}));
+  return [...due,...paydays].sort((a,b)=>a.date.localeCompare(b.date));
+}
+function upcomingObligationsMarkup(limit=20) {
+  const rows=upcomingObligations().slice(0,limit);
+  if(!rows.length)return `<div class="empty-state">No payments or paydays are due in the next 30 days.</div>`;
+  return `<div class="metric-list">${rows.map((item)=>{
+    const days=dayDiff(item.date);
+    const status=item.kind==="statement"?"Statement date":item.kind==="income"?"Expected":item.paid?"Paid this month":days<0?"Overdue":days<=5?"Due soon":"Upcoming";
+    const account=state.accounts.find((entry)=>entry.id===item.accountId);
+    const amountText=item.kind==="statement"?"Statement":item.kind==="income"?`+${cad(sharedAmount(item.amount,item.owner))}`:item.amount===null?"Amount not set":cad(sharedAmount(item.amount,item.owner));
+    const style=days<0&&!item.paid?"overdue":days<=5&&days>=0?"due-soon":"";
+    return `<div class="metric-row ${style}"><span><strong>${esc(item.name)}</strong><small>${dateLabel(item.date)} · ${esc(account?.name||"Paying account not set")} · ${esc(displayName(item.owner))}${item.method?` · ${item.method==="automatic"?"Automatic":"By hand"}`:""}</small></span><strong>${amountText}</strong><span class="pill ${days<0&&!item.paid?"red":days<=5&&days>=0?"amber":item.paid?"green":""}">${esc(status)}</span></div>`;
+  }).join("")}</div>`;
+}
+function budgetPaceMarkup() {
+  const payday=forecastOccurrences(90).find((item)=>item.type==="income");
+  if(!payday)return `<div class="empty-state">Add an expected payday to see the pay-period pace.</div>`;
+  const today=householdDate();
+  const lastPay=visibleTransactions().filter((item)=>item.type==="income"&&item.status==="Actual"&&item.date<=today)
+    .sort((a,b)=>b.date.localeCompare(a.date))[0];
+  if(!lastPay)return `<div class="empty-state">Record a payday to start tracking this pay period.</div>`;
+  const start=lastPay.date;
+  const periodDays=Math.max(1,dayDiff(payday.date)+dayDiff(today)-dayDiff(start));
+  const elapsedDays=Math.max(1,Math.min(periodDays,dayDiff(today)-dayDiff(start)+1));
+  const periodIncome=visibleTransactions().filter((item)=>item.type==="income"&&item.status==="Actual"&&item.date>=start&&item.date<=today);
+  const targets=Object.fromEntries(PAY_ALLOCATION_FIELDS.map(([label,category,field])=>{
+    const cents=periodIncome.reduce((sum,item)=>{
+      const allocation=item.payAllocationCents||allocatePayCents(amountCents(item,"amount"));
+      return sum+HouseholdMath.shareCents(Number(allocation[label]||0),item.owner,view,jointShare);
+    },0);
+    return [label,cents];
+  }));
+  const transactions=visibleTransactions().filter((item)=>item.status==="Actual"&&item.date>=start&&item.date<=today);
+  const spent={
+    Needs:transactions.filter((item)=>item.type==="expense").reduce((sum,item)=>sum+HouseholdMath.transactionClassificationCents(item,"Essentials",view,jointShare),0),
+    Wants:transactions.filter((item)=>item.type==="expense").reduce((sum,item)=>sum+HouseholdMath.transactionClassificationCents(item,"Wants",view,jointShare),0),
+    "Debt Repayment":transactions.filter((item)=>item.category==="Debt repayment").reduce((sum,item)=>sum+HouseholdMath.shareCents(amountCents(item,"amount"),item.owner,view,jointShare),0),
+    Savings:transactions.filter((item)=>item.category==="General savings").reduce((sum,item)=>sum+HouseholdMath.shareCents(amountCents(item,"amount"),item.owner,view,jointShare),0),
+    Investments:transactions.filter((item)=>item.category==="Investment contribution").reduce((sum,item)=>sum+HouseholdMath.shareCents(amountCents(item,"amount"),item.owner,view,jointShare),0)
+  };
+  const daysToPay=dayDiff(payday.date);
+  return `<div class="metric-list">${PAY_ALLOCATION_FIELDS.map(([label,,field])=>{
+    const target=targets[label]||0;
+    const used=spent[label]||0;
+    const left=target-used;
+    const paceLimit=Math.round(target*elapsedDays/periodDays);
+    const ahead=used>paceLimit&&target>0;
+    return `<div class="metric-row ${ahead?"pace-warning":""}"><span><strong>${esc(label)}</strong><small>${ahead?"Running ahead of the pay-period pace":"Current period allocation"}</small></span><strong>${left<0?`Over by ${cad(fromCents(-left))}`:`${cad(fromCents(left))} left`}</strong><span>${daysToPay} day${daysToPay===1?"":"s"} to payday</span></div>`;
+  }).join("")}</div>`;
+}
+function emergencyFundSuggested() {
+  const cutoff=new Date(`${householdDate()}T12:00:00Z`);
+  cutoff.setUTCDate(cutoff.getUTCDate()-180);
+  const start=cutoff.toISOString().slice(0,10);
+  const expenses=visibleTransactions().filter((item)=>item.type==="expense"&&item.status==="Actual"&&item.date>=start);
+  const monthly=expenses.length?expenses.reduce((sum,item)=>sum+amountCents(item,"amount"),0)/6:toCents(metrics().expenses);
+  return fromCents(Math.max(100,Math.round(monthly*6)));
+}
+function goalProgress(goal) {
+  const accounts=visibleAccounts((account)=>goal.linkedAccountIds?.includes(account.id));
+  const linked=accounts.reduce((sum,account)=>sum+toCents(account.shownBalance),0);
+  const share=goal.share==="Investments"?"Investments":"Savings";
+  const assigned=visibleTransactions().filter((item)=>item.type==="income"&&item.status==="Actual").reduce((sum,item)=>{
+    const allocation=item.payAllocationCents||allocatePayCents(amountCents(item,"amount"));
+    return sum+HouseholdMath.shareCents(Number(allocation[share]||0),item.owner,view,jointShare);
+  },0);
+  return {linked,assigned,total:Math.min(toCents(goal.targetAmount),linked+assigned)};
+}
+function goalsMarkup() {
+  const goals=(state.goals||[]).filter((goal)=>relevantOwner(goal.owner)>0);
+  const active=goals.filter((goal)=>goal.status!=="ended");
+  if(!active.length)return `<div class="empty-state">Add a savings goal to track progress without moving money.</div>`;
+  return `<div class="goal-list">${active.map((goal)=>{
+    const progress=goalProgress(goal);
+    const target=toCents(goal.targetAmount);
+    const percent=target?Math.min(100,progress.total/target*100):0;
+    return `<article class="goal-card"><div class="goal-head"><strong>${esc(goal.name)}</strong><span class="pill">${goal.targetDate?`Target ${dateLabel(goal.targetDate)}`:"No target date"}</span></div><div class="progress"><span style="width:${percent}%"></span></div><div class="goal-progress"><span>${cad(fromCents(progress.total))} of ${cad(fromCents(target))} · ${percent.toFixed(0)}%</span><small>${cad(fromCents(progress.linked))} linked balance + ${cad(fromCents(progress.assigned))} assigned through ${esc(goal.share)} share</small></div><div class="goal-actions"><button class="table-action" data-action="goal-edit" data-goal-id="${esc(goal.id)}">Edit</button><button class="table-action" data-action="goal-end" data-goal-id="${esc(goal.id)}">End goal</button></div></article>`;
+  }).join("")}</div>`;
 }
 function cashflowScreen() {
   const m = metrics();
@@ -809,11 +897,60 @@ function ledgerScreen() {
     <section class="card section-card"><div class="section-title-row"><div><h2>Transactions</h2><p class="muted" style="font-size:11px;margin:5px 0 0">${transactions.length} records · use Split to allocate a multi-category purchase</p></div><button class="button small" data-action="merchant-rules">Merchant rules (${state.merchantRules.length})</button></div><div class="filter-row"><input class="input search-input" id="ledgerSearch" value="${esc(search)}" placeholder="Search merchant, category, account…"><select class="select" id="kindFilter">${["All kinds","Income","Expenses","Transfers","Scheduled"].map((kind)=>`<option ${ledgerFilters.kind===kind?"selected":""}>${kind}</option>`).join("")}</select><select class="select" id="merchantFilter">${merchants.map((merchant)=>`<option ${ledgerFilters.merchant===merchant?"selected":""}>${esc(merchant)}</option>`).join("")}</select><select class="select" id="categoryFilter">${categories.map((category) => `<option ${category === categoryFilter ? "selected" : ""}>${esc(category)}</option>`).join("")}</select><select class="select" id="ownerFilter">${owners.map((owner)=>`<option ${ledgerFilters.owner===owner?"selected":""}>${owner}</option>`).join("")}</select><select class="select" id="accountFilter">${accounts.map((account)=>`<option ${ledgerFilters.account===account?"selected":""}>${esc(account)}</option>`).join("")}</select></div><div class="table-wrap ledger-table-wrap"><table class="ledger-table mobile-table">${ledgerTableHeader(["Date", "Merchant", "Category", "Owner", "Account", "Amount", "Actions"])}<tbody>${transactions.length ? transactions.map(transactionRow).join("") : `<tr><td colspan="7" class="empty-state">No transactions match these filters.</td></tr>`}</tbody></table></div></section>
     <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Account routing rules</h2><p>Automatically keep movement separate from spending</p></div></div><div class="metric-list"><div class="metric-row"><span>Chequing → card / loan</span><strong><span class="pill green">Debt repayment · neutral</span></strong></div><div class="metric-row"><span>Chequing → TFSA / RRSP / FHSA</span><strong><span class="pill green">Investment contribution</span></strong></div><div class="metric-row"><span>Account → account / e-Transfer</span><strong><span class="pill">Internal transfer · neutral</span></strong></div><div class="metric-row"><span>Credit card swipe</span><strong><span class="pill amber">Expense + liability</span></strong></div></div></section><section class="card"><div class="card-header"><div><h2>Smart import</h2><p>Canadian bank CSVs · deduplicated by date, amount & last 4</p></div></div><div style="padding:0 18px 18px"><div class="notice">CSV imports are available now.</div></div></section></div>`;
 }
+function suggestedDebtMonthlyTarget() {
+  const cutoff=new Date(`${householdDate()}T12:00:00Z`);
+  cutoff.setUTCDate(cutoff.getUTCDate()-90);
+  const date=cutoff.toISOString().slice(0,10);
+  const income=visibleTransactions().filter((item)=>item.type==="income"&&item.status==="Actual"&&item.date>=date);
+  const assigned=income.reduce((sum,item)=>{
+    const allocation=item.payAllocationCents||allocatePayCents(amountCents(item,"amount"));
+    return sum+HouseholdMath.shareCents(Number(allocation["Debt Repayment"]||0)+Number(allocation.Investments||0),item.owner,view,jointShare);
+  },0);
+  return fromCents(Math.round(assigned/3));
+}
+function simulateSnowball(debts, monthlyTarget) {
+  const balances=new Map(debts.map((debt)=>[debt.id,toCents(debt.shownBalance)]));
+  const paidOffMonths={};
+  debts.filter((debt)=>toCents(debt.shownBalance)<=0).forEach((debt)=>{paidOffMonths[debt.id]=0;});
+  const minimums=new Map(debts.map((debt)=>[debt.id,Math.max(0,toCents(sharedAmount(debt.minimumPayment??debt.monthlyPayment??0,debt.owner)))]));
+  const minimumTotal=[...minimums.values()].reduce((sum,value)=>sum+value,0);
+  const budget=Math.max(toCents(monthlyTarget),minimumTotal);
+  if(![...balances.values()].some((balance)=>balance>0))return {months:0,paidOffMonths,minimumTotal};
+  if(budget<=0)return {months:null,paidOffMonths,minimumTotal};
+  let months=0;
+  for(;months<600;months+=1){
+    for(const debt of debts){
+      const current=balances.get(debt.id)||0;
+      const interest=roundedDivision(current*HouseholdMath.toBasisPoints(debt.apr||"0"),120000);
+      balances.set(debt.id,current+interest);
+    }
+    let remaining=budget;
+    for(const debt of debts){
+      const current=balances.get(debt.id)||0;
+      const payment=Math.min(current,minimums.get(debt.id)||0,remaining);
+      balances.set(debt.id,current-payment);
+      remaining-=payment;
+      if(current-payment===0&&paidOffMonths[debt.id]===undefined)paidOffMonths[debt.id]=months+1;
+    }
+    const order=debts.slice().sort((a,b)=>(balances.get(a.id)||0)-(balances.get(b.id)||0));
+    for(const debt of order){
+      if(remaining<=0)break;
+      const current=balances.get(debt.id)||0;
+      const payment=Math.min(current,remaining);
+      balances.set(debt.id,current-payment);
+      remaining-=payment;
+      if(current-payment===0&&paidOffMonths[debt.id]===undefined)paidOffMonths[debt.id]=months+1;
+    }
+    if([...balances.values()].every((balance)=>balance<=0))return {months:months+1,paidOffMonths,minimumTotal};
+    if(remaining===budget&&months>0)break;
+  }
+  return {months:null,paidOffMonths,minimumTotal};
+}
 function debtScreen() {
   const m = metrics();
   const allDebts = visibleAccounts((a) => a.kind === "liability");
   const debts = allDebts.slice().sort((a,b) => debtSort === "highest-rate" ? HouseholdMath.toBasisPoints(b.apr || "0.00") - HouseholdMath.toBasisPoints(a.apr || "0.00") : debtSort === "largest" ? toCents(b.shownBalance)-toCents(a.shownBalance) : toCents(a.shownBalance)-toCents(b.shownBalance));
-  const payoffDebts = debts.filter((a) => !/mortgage/i.test(a.accountType || ""));
+  const payoffDebts = debts;
   const selectedTarget = payoffDebts.filter((account) => toCents(account.shownBalance) > 0)
     .sort((a, b) => toCents(a.shownBalance) - toCents(b.shownBalance))[0];
   const targetDebt = selectedTarget ? { ...selectedTarget, balance: selectedTarget.shownBalance } : undefined;
@@ -822,18 +959,21 @@ function debtScreen() {
   const totalDebt = amount(debts);
   const monthlyMinimums = m.monthlyDebtPayments;
   const debtIncomeLabel = `${cad(m.monthlyDebtPayments)} monthly minimum payments ÷ ${cad(m.grossMonthly)} estimated gross monthly income = ${pct(m.dti,1)}`;
-  const snowballExtra = Math.max(0,Number(state.debtPlanExtraMonthly)||0);
-  const debtFreeMonths=monthlyMinimums+snowballExtra>0?Math.max(1,Math.ceil(totalDebt/(monthlyMinimums+snowballExtra))):null;
-  const debtFreeDate=debtFreeMonths?new Intl.DateTimeFormat("en-CA",{month:"long",year:"numeric",timeZone:"UTC"}).format((()=>{const date=new Date(`${householdDate()}T12:00:00Z`);date.setUTCDate(1);date.setUTCMonth(date.getUTCMonth()+debtFreeMonths);return date;})()):"Not available";
+  const suggestedTarget=suggestedDebtMonthlyTarget();
+  const monthlyTarget=state.debtPlanMonthlyTarget===undefined?suggestedTarget:Math.max(0,Number(state.debtPlanMonthlyTarget)||0);
+  const snowballExtra=Math.max(0,subtractMoney(monthlyTarget,monthlyMinimums));
+  const projection=simulateSnowball(payoffDebts,monthlyTarget);
+  const debtFreeMonths=projection.months;
+  const debtFreeDate=debtFreeMonths===0?"Debt-free today":debtFreeMonths?projectedMonth(debtFreeMonths):"Not available";
   return `${pageHeading("Make a plan for what you owe", "Debt Snowball", "Pay every minimum, focus extra money on the smallest balance, then roll that payment to the next debt.", `<button class="button" data-action="transaction-add">Record payment</button><button class="button" data-screen="balance">Manage accounts</button><button class="button" data-subpage="credit-score">Credit Score</button><button class="button primary" data-action="debt-tip">How this works</button>`)}
-    <div class="notice">Estimated household debt-free date: <strong>${esc(debtFreeDate)}</strong>${debtFreeMonths?` at the current recorded payment pace (${debtFreeMonths} months, before future interest changes).`:"."}</div>
-    ${sectionCard("Projected payoff month", "Simple estimates use each debt's recorded payment and do not model future rate changes.", `<div class="metric-list">${debts.map((debt)=>{const payment=sharedAmount(debt.monthlyPayment??debt.minimumPayment??0,debt.owner);const months=debt.balance<=0?0:debt.amortizationMonths||(payment?Math.max(1,Math.ceil(debt.shownBalance/payment)):0);return `<div class="metric-row"><span><strong>${esc(debt.name)}</strong><small>${cad(debt.shownBalance)} remaining</small></span><strong>${debt.balance<=0?"Paid off":months?projectedMonth(months):"Not available"}</strong></div>`;}).join("")}</div>`)}
+    <div class="notice">Estimated household debt-free date: <strong>${esc(debtFreeDate)}</strong>${debtFreeMonths?` using a monthly target of ${cad(monthlyTarget)}, the entered minimums, and current APRs; future rate or balance changes will update the estimate.`:"."}${monthlyTarget<monthlyMinimums?` The target is below the known minimums, so the estimate uses ${cad(monthlyMinimums)}.`:""}</div>
+    ${sectionCard("Projected payoff month", "Estimates apply current APRs and entered minimums, with extra directed to the smallest balance. Dates update as recorded balances change.", `<div class="metric-list">${debts.map((debt)=>{const month=projection.paidOffMonths[debt.id];const deadlineMonths=debt.deadlineDate?Math.max(0,Math.ceil(dayDiff(debt.deadlineDate)/30.4375)):null;const missesDeadline=deadlineMonths!==null&&month>deadlineMonths;return `<div class="metric-row ${missesDeadline?"overdue":""}"><span><strong>${esc(debt.name)}</strong><small>${cad(debt.shownBalance)} remaining${debt.deadlineDate?` · deadline ${dateLabel(debt.deadlineDate)}`:""}</small></span><strong>${debt.shownBalance<=0?"Paid off":month!==undefined?projectedMonth(month):"Not available"}${missesDeadline?` · Deadline at risk`:""}</strong></div>`;}).join("")}</div>`) }
     <div class="grid stats-grid">${statCard("Total debt", cad(totalDebt), `${debts.length} tracked accounts`, "⌁", `${cad(totalDebt)} outstanding`)}${statCard("Monthly minimums", cad(monthlyMinimums), m.missingMinimums.length ? `${m.missingMinimums.length} debt(s) need a minimum payment` : "Includes minimums for every debt", "↘", m.missingMinimums.length ? `${cad(monthlyMinimums)} known minimum payments; incomplete until all missing amounts are entered` : `${cad(monthlyMinimums)} minimum payments across all debts`)}${statCard("Extra snowball amount", cad(snowballExtra), "Added to the current target debt", "↗", `${cad(snowballExtra)} planned extra payment`)}${statCard("Debt-to-Income Ratio", pct(m.dti,1), `Based on ${cad(m.grossMonthly)} estimated gross monthly income`, "÷", debtIncomeLabel)}</div>
     ${m.missingMinimums.length ? `<div class="notice warning debt-attention">Needs attention: add the required minimum payment for ${m.missingMinimums.map((debt)=>esc(debt.name)).join(", ")}. The displayed total includes all known minimums and is incomplete until these are entered.</div>` : ""}
     ${sectionCard("Your snowball plan", "Smallest balance first. When a debt is cleared, its minimum payment rolls to the next target.", `<div class="snowball-controls"><label>Sort debts <select class="select" id="debtSort"><option value="snowball" ${debtSort==="snowball"?"selected":""}>Smallest balance (snowball)</option><option value="largest" ${debtSort==="largest"?"selected":""}>Largest balance</option><option value="highest-rate" ${debtSort==="highest-rate"?"selected":""}>Highest interest rate</option></select></label><label>Extra monthly debt amount <input class="input" id="snowballExtra" type="number" min="0" step="0.01" value="${snowballExtra.toFixed(2)}"></label><button class="button small primary" data-action="save-snowball">Save plan</button></div>${targetDebt ? `<div class="snowball-target"><span class="pill green">CURRENT TARGET</span><strong>${esc(targetDebt.name)}</strong><span>${cad(targetDebt.balance)} remaining · ${targetMinimum ? `${cad(targetMinimum)} minimum + ${cad(snowballExtra)} extra${rolledMinimums ? ` + ${cad(rolledMinimums)} rolled from paid-off debts` : ""} = ${cad(sumMoney([targetMinimum,snowballExtra,rolledMinimums]))} planned toward target` : `minimum not set · ${cad(sumMoney([snowballExtra,rolledMinimums]))} extra/rolled amount tracked; enter a minimum payment to calculate the full monthly target`}</span></div>` : `<div class="notice">All non-mortgage debts are paid off. Keep the cash cushion and build your full emergency fund.</div>`}<div class="table-wrap"><table class="mobile-table">${tableHeader(["Order","Debt","Owed to / owner","Balance","Minimum","Paid down","Status"])}<tbody>${debts.length ? debts.map((debt,index)=>{    const beginning=sharedAmount(debt.startingBalance || debt.balance,debt.owner);const paid=Math.max(0,subtractMoney(beginning,debt.shownBalance));const progress=beginning?Math.min(100,paid/beginning*100):100;const current=debt.id===targetDebt?.id;const missing=debt.balance>0&&!Number(debt.minimumPayment??debt.monthlyPayment);return `<tr class="${missing?"needs-attention":""}"><td data-label="Order"><span class="pill ${current?"green":""}">${/mortgage/i.test(debt.accountType||"")?"Later":`#${index+1}`}</span></td><td data-label="Debt"><strong>${esc(debt.name)}</strong><small class="muted" style="display:block;margin-top:3px">${esc(debt.accountType||"Debt")} · ${String(debt.apr||"0.00")}% APR</small></td><td data-label="Owed to / owner">${esc(debt.institution||"Personal loan")} · ${esc(displayName(debt.owner))}</td><td data-label="Balance" class="amount">${cad(debt.shownBalance)}</td><td data-label="Minimum">${missing?`<span class="pill red">Needs attention · <button class="table-action" data-edit-account="${esc(debt.id)}">Set minimum</button></span>`:cad(sharedAmount(debt.minimumPayment ?? debt.monthlyPayment ?? 0,debt.owner))}</td><td data-label="Paid down"><div class="progress"><span style="width:${progress}%"></span></div><small class="muted">${cad(paid)} paid · ${progress.toFixed(0)}%</small></td><td data-label="Status">${missing?`<span class="pill red">Minimum missing</span>`:current?`<span class="pill amber">Snowball target</span>`:debt.balance<=0?`<span class="pill green">Paid off</span>`:`<button class="table-action" data-edit-account="${esc(debt.id)}">Edit</button>`}</td></tr>`}).join(""):`<tr><td colspan="7" class="empty-state">Add a debt to build your payoff plan.</td></tr>`}</tbody></table></div>`)}
     <div class="grid two-col">${debts.map((debt) => {
       const payment = sharedAmount(debt.monthlyPayment ?? debt.minimumPayment ?? 0, debt.owner);
-      const months = debt.amortizationMonths || (payment ? Math.max(1, Math.ceil(debt.shownBalance / payment)) : 0);
+      const months = projection.paidOffMonths[debt.id];
       const interest = fromCents(roundedDivision(toCents(debt.shownBalance) * HouseholdMath.toBasisPoints(debt.apr || "0.00"), 120000));
       const principal = Math.max(0, subtractMoney(payment, interest));
       const shownLimit = sharedAmount(debt.limit || 0, debt.owner);
@@ -873,7 +1013,7 @@ function babyStepsScreen(subpage = "expenses") {
     const agreement=expenseAgreement(receipt);
     const matched=receipt.matched===true;
     const status=`<span class="pill ${matched?"green":""}">${matched?"Matched to bank file":"Not matched yet"}</span>`;
-    const items=(receipt.items||[]).map((item,index)=>{const entry={...item,name:item.name,merchant:receipt.merchant,date:receipt.date,receiptId:receipt.id,transactionId:receipt.expenseTransactionId,index,amountCents:receiptItemCents(item)};const flags=classificationFlags(entry);return `<li><span><strong>${esc(item.name)}</strong> · ${Number(item.quantity||1)} × ${cad(fromCents(Number(item.unitPriceCents??receiptItemCents(item))))} · ${esc(categoryLabel(item.category||item.bucket||"Uncategorized"))} · <span class="pill">${esc(markLabel(item.classification))}</span>${flags.map((reason)=>`<small class="classification-flag">${esc(reason)}</small>`).join("")}</span><strong>${cad(fromCents(receiptItemCents(item)))}</strong></li>`;}).join("");
+    const items=(receipt.items||[]).map((item)=>`<li><span><strong>${esc(item.name)}</strong> · ${Number(item.quantity||1)} × ${cad(fromCents(Number(item.unitPriceCents??receiptItemCents(item))))} · ${esc(categoryLabel(item.category||item.bucket||"Uncategorized"))} · <span class="pill">${esc(markLabel(item.classification))}</span></span><strong>${cad(fromCents(receiptItemCents(item)))}</strong></li>`).join("");
     return `<article class="receipt-card"><div class="receipt-card-head"><div><strong>${esc(receipt.merchant)}</strong><div class="muted">${dateLabel(receipt.date)} · ${esc(displayName(receipt.owner||"Household"))} · ${esc(state.accounts.find((account)=>account.id===receipt.accountId)?.name||"Payment account")}</div></div>${status}</div><ul class="receipt-item-list">${items}</ul><div class="receipt-card-total"><strong>Receipt total ${cad(fromCents(agreement.receiptCents))}</strong>${agreementMarkup(receipt)}</div><div class="receipt-card-actions"><button type="button" class="button small" data-view-receipt="${esc(receipt.id)}">View expense details</button><button type="button" class="button small" data-action="receipt-match-toggle" data-receipt-id="${esc(receipt.id)}" data-matched="${matched?"true":"false"}">${matched?"Mark not matched":"Mark matched"}</button>${receipt.hasAttachment?`<a class="button small" href="/api/receipts/${encodeURIComponent(receipt.id)}/file" target="_blank" rel="noopener">Open original ${receipt.attachmentType==="application/pdf"?"PDF":"photo"}</a>`:'<span class="muted">No receipt file attached</span>'}</div></article>`;
   }).join(""):`<div class="empty-state">${receipts.length?"No saved expenses match your search.":"No itemized expenses yet. Add one by hand or upload a receipt photo."}</div>`;
   const taxReceipts = (state.taxDeductions || []).filter((item) => relevantOwner(item.owner) > 0);
@@ -1025,7 +1165,9 @@ function budgetingScreen() {
   if (budgetSubpage === "receipts") return receiptsScreen();
   const content=cashflowScreen();
   const insertion=content.indexOf("</section>");
-  return insertion<0?`${content}${categoryPlanMarkup()}`:`${content.slice(0,insertion+"</section>".length)}${categoryPlanMarkup()}${content.slice(insertion+"</section>".length)}`;
+  const billAndGoalSections=`<div class="grid content-grid"><section class="card section-card"><div class="card-header"><div><h2>Repeating bills</h2><p>Active bills appear in What's Ahead; ending one preserves its history.</p></div><button class="button small primary" data-action="schedule-add-bill">+ Add bill</button></div>${recurringBillsMarkup()}</section><section class="card section-card"><div class="card-header"><div><h2>Pay-period pace</h2><p>Visual guidance only. It never blocks an expense or saving.</p></div></div>${budgetPaceMarkup()}</section></div><section class="card section-card"><div class="card-header"><div><h2>Savings goals</h2><p>Planning only—goals do not move money. Emergency fund suggestion uses recorded spending.</p></div><div class="heading-actions"><button class="button small" data-action="goal-add">+ Add goal</button><button class="button small primary" data-action="goal-add-emergency">+ Emergency fund</button></div></div>${goalsMarkup()}</section>`;
+  const withCategoryPlan=insertion<0?`${content}${categoryPlanMarkup()}`:`${content.slice(0,insertion+"</section>".length)}${categoryPlanMarkup()}${content.slice(insertion+"</section>".length)}`;
+  return `${withCategoryPlan}${billAndGoalSections}`;
 }
 function debtsScreen() {
   return debtSubpage === "credit-score" ? creditScoreScreen() : debtScreen();
@@ -1049,8 +1191,16 @@ function pageMarkup() {
   if (screen === "balance") {
     const fresh = page.querySelector("[data-action='start-fresh']");
     fresh?.insertAdjacentHTML("beforebegin", `<button class="button" data-action="profile-names">Edit household and partner names</button>`);
+    fresh?.insertAdjacentHTML("afterend", `<button class="button" data-action="download-archive">Download everything</button>`);
   }
   if (screen === "debts" && debtSubpage !== "credit-score") {
+    page.innerHTML=page.innerHTML.replace("Mortgage stays outside Baby Step 2.","All recorded debt balances are included in this estimate.");
+    page.querySelectorAll("table.mobile-table tbody tr").forEach((row,index)=>{
+      if(/mortgage/i.test(row.querySelector('[data-label="Debt"]')?.textContent||"")){
+        const order=row.querySelector('[data-label="Order"] .pill');
+        if(order)order.textContent=`#${index+1}`;
+      }
+    });
     const debts = visibleAccounts((account) => account.kind === "liability").slice().sort((a,b) =>
       debtSort === "highest-rate" ? HouseholdMath.toBasisPoints(b.apr || "0.00") - HouseholdMath.toBasisPoints(a.apr || "0.00") :
       debtSort === "largest" ? toCents(b.shownBalance) - toCents(a.shownBalance) : toCents(a.shownBalance) - toCents(b.shownBalance));
@@ -1059,7 +1209,23 @@ function pageMarkup() {
       if (debt && /credit card/i.test(debt.accountType || "")) {
         head.closest("article").querySelector(".metric-list").insertAdjacentHTML("afterbegin", `<div class="metric-row"><span>Statement date</span><strong>${debt.statementDate ? dateLabel(debt.statementDate) : "Not set"}</strong></div>`);
       }
+      if(debt){
+        const account=state.accounts.find((item)=>item.id===debt.paidFromAccountId);
+        const details=[debt.dueDay?`Due day: ${debt.dueDay}`:"",debt.paymentMethod?`Payment: ${debt.paymentMethod==="automatic"?"Automatic withdrawal":"Paid by hand"}`:"",account?`Paid from: ${account.name}`:"",debt.deadlineDate?`Deadline: ${dateLabel(debt.deadlineDate)}`:""].filter(Boolean);
+        if(details.length)head.closest("article").querySelector(".metric-list").insertAdjacentHTML("afterbegin",`<div class="metric-row"><span>Reminders</span><strong>${esc(details.join(" · "))}</strong></div>`);
+      }
     });
+    const monthlyInput=page.querySelector("#snowballExtra");
+    if(monthlyInput){
+      monthlyInput.id="snowballMonthlyTarget";
+      monthlyInput.value=String(Number(state.debtPlanMonthlyTarget??suggestedDebtMonthlyTarget()).toFixed(2));
+      const label=monthlyInput.closest("label");
+      if(label?.firstChild)label.firstChild.textContent="Monthly amount aimed at debt ";
+      const suggestion=document.createElement("small");
+      suggestion.className="muted debt-target-suggestion";
+      suggestion.textContent=`Suggested from recent Debt Payoff + Investments pay assignments: ${cad(suggestedDebtMonthlyTarget())} per month. You can override it.`;
+      monthlyInput.insertAdjacentElement("afterend",suggestion);
+    }
   }
   bindPageEvents();
 }
@@ -1187,6 +1353,14 @@ function modalMarkup() {
   }
   if (modal === "budget") {
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Household budget model</div><h2>Customize your target split</h2><p class="subtitle">Targets should add up to 100%.</p></div><button class="modal-close" data-action="modal-close">×</button></div><form id="budgetForm">${state.budget.map((item, index) => `<div class="form-row"><label>${esc(item.category)} (%)</label><input class="input budget-input" type="number" min="0" max="100" step="0.01" value="${item.target}" data-index="${index}" required></div>`).join("")}<div class="notice" id="budgetTotal">Total: 100%</div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save targets</button></div></form></section></div>`;
+  }
+  if (modal?.type === "goal") {
+    const goal=(state.goals||[]).find((item)=>item.id===modal.id);
+    const emergency=goal?.emergency===true||modal.emergency===true;
+    const target=goal?.targetAmount??(emergency?emergencyFundSuggested():"");
+    const linked=goal?.linkedAccountIds||[];
+    const linkable=state.accounts.filter((account)=>!account.closed&&["cash","investment"].includes(account.kind));
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Goal planning</div><h2>${goal?"Edit":"Add"} savings goal</h2><p class="subtitle">Progress is informational; this does not move money.</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><form id="goalForm"><input type="hidden" name="id" value="${esc(goal?.id||"")}"><div class="form-row"><label>Goal name</label><input class="input" name="name" maxlength="100" required value="${esc(goal?.name||(emergency?"Emergency fund":""))}"></div><div class="grid two-col"><div class="form-row"><label>Target amount (CAD)</label><input class="input" name="targetAmount" type="number" min=".01" step=".01" required value="${target}"></div><div class="form-row"><label>Target date (optional)</label><input class="input" name="targetDate" type="date" value="${esc(goal?.targetDate||"")}"></div></div><div class="grid two-col"><div class="form-row"><label>Goal owner</label><select class="select" name="owner">${["Joint","Partner A","Partner B"].map((owner)=>`<option ${owner===(goal?.owner||"Joint")?"selected":""}>${owner}</option>`).join("")}</select></div><div class="form-row"><label>Pay split share</label><select class="select" name="share"><option value="Savings" ${goal?.share!=="Investments"?"selected":""}>Savings</option><option value="Investments" ${goal?.share==="Investments"?"selected":""}>Investments / grow</option></select></div></div><label class="goal-emergency-toggle"><input type="checkbox" name="emergency" ${emergency?"checked":""}> Emergency fund goal · suggested target ${cad(emergencyFundSuggested())} (6 months of recorded expenses)</label><fieldset class="goal-account-links"><legend>Balances linked to this goal</legend>${linkable.map((account)=>`<label><input type="checkbox" name="linkedAccountIds" value="${esc(account.id)}" ${linked.includes(account.id)?"checked":""}> ${esc(account.name)} · ${esc(displayName(account.owner))}</label>`).join("")||`<span class="muted">Add an open cash or investment account to link a balance.</span>`}</fieldset><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save goal</button></div></form></section></div>`;
   }
   if (modal === "receipt") {
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Tax vault</div><h2>Add a tax-deductible receipt</h2></div><button class="modal-close" data-action="modal-close">×</button></div><form id="taxReceiptForm"><div class="form-row"><label>Merchant</label><input class="input" name="merchant" required></div><div class="grid two-col"><div class="form-row"><label>Category</label><select class="select" name="category"><option>Medical</option><option>Childcare</option><option>Donations</option><option>Union/Work Dues</option></select></div><div class="form-row"><label>Amount (CAD)</label><input class="input" name="amount" required type="number" min=".01" step=".01"></div></div><div class="grid two-col"><div class="form-row"><label>Date</label><input class="input" name="date" type="date" value="${householdDate()}" required></div><div class="form-row"><label>Owner</label><select class="select" name="owner"><option>Partner A</option><option>Partner B</option><option>Joint</option></select></div></div><div class="form-row"><label>Receipt tag</label><input class="input" name="tag" placeholder="e.g. dental receipt"></div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Add receipt</button></div></form></section></div>`;
@@ -1405,6 +1579,46 @@ async function handleAction(event) {
   if (action === "start-fresh" || action === "accountant-passcode" || action === "profile-names") {
     modal = action; render(); return;
   }
+  if (action === "download-archive") {
+    try {
+      const response=await fetch("/api/archive");
+      if(!response.ok){const result=await response.json();showToast(result.error||"Could not download the records package.");return;}
+      const blob=await response.blob();
+      const link=document.createElement("a");
+      link.href=URL.createObjectURL(blob);
+      link.download="ferrer-accounting-records.zip";
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+      showToast("Records and receipt files downloaded. Your workspace was not changed.");
+    } catch(error) {
+      showToast(error.message||"Could not download the records package.");
+    }
+    return;
+  }
+  if (action === "schedule-add-bill") {
+    modal={type:"schedule",typeValue:"bill"};render();bindModalEvents();return;
+  }
+  if (action === "schedule-end") {
+    const bill=state.schedule.find((item)=>item.id===event.currentTarget.dataset.scheduleId&&item.type==="bill");
+    if(!bill){showToast("Could not find that repeating bill.");return;}
+    if(!window.confirm(`End ${bill.name}? Its history will be kept, and no future reminders will be shown.`))return;
+    bill.active=false;bill.endedAt=householdDate();
+    if(await persist()){render();showToast("Repeating bill ended. Its history was kept.");}
+    return;
+  }
+  if (action === "goal-add" || action === "goal-add-emergency") {
+    modal={type:"goal",emergency:action==="goal-add-emergency"};render();bindModalEvents();return;
+  }
+  if (action === "goal-edit") {
+    modal={type:"goal",id:event.currentTarget.dataset.goalId};render();bindModalEvents();return;
+  }
+  if (action === "goal-end") {
+    const goal=(state.goals||[]).find((item)=>item.id===event.currentTarget.dataset.goalId);
+    if(!goal){showToast("Could not find that goal.");return;}
+    goal.status="ended";goal.endedAt=householdDate();
+    if(await persist()){render();showToast("Goal ended. Its progress history was kept.");}
+    return;
+  }
   if (action === "start-fresh-confirm") {
     modal = "start-fresh-passcode"; render(); return;
   }
@@ -1577,10 +1791,11 @@ async function handleAction(event) {
     return;
   }
   if (action === "save-snowball") {
-    const extra=Number(app.querySelector("#snowballExtra").value);
-    if(!Number.isFinite(extra)||extra<0){showToast("Enter a non-negative monthly extra amount.");return;}
-    state.debtPlanExtraMonthly=extra;
-    if(await persist()){render();showToast("Debt snowball plan saved.");}
+    const target=Number(app.querySelector("#snowballMonthlyTarget").value);
+    if(!Number.isFinite(target)||target<0){showToast("Enter a non-negative monthly debt target.");return;}
+    state.debtPlanMonthlyTarget=roundMoney(target);
+    state.debtPlanExtraMonthly=Math.max(0,subtractMoney(target,metrics().monthlyDebtPayments));
+    if(await persist()){render();showToast("Debt snowball monthly target saved.");}
   }
   if (action === "category-plan-save") {
     const weights = {};
@@ -1762,6 +1977,24 @@ function bindModalEvents() {
     if (modal === "opening-contribution") addAccountantOwnerChoice(app.querySelector("#openingInvestmentContributionForm"), ["select[name='investmentAccountId']"]);
     if (modal === "card-credit") addAccountantOwnerChoice(app.querySelector("#cardCreditForm"), ["select[name='debtAccountId']"]);
   }
+  const scheduleForm=app.querySelector("#scheduleForm");
+  if(scheduleForm){
+    const typeSelect=scheduleForm.elements.namedItem("type");
+    if(modal?.typeValue)typeSelect.value=modal.typeValue;
+    const cashAccounts=state.accounts.filter((account)=>account.kind==="cash"&&!account.closed);
+    const billFields=document.createElement("div");
+    billFields.className="schedule-bill-fields";
+    billFields.innerHTML=`<div class="grid two-col"><div class="form-row"><label>Due day of month (optional)</label><input class="input" type="number" min="1" max="31" name="dueDay" value="${esc(state.schedule.find((item)=>item.id===modal?.id)?.dueDay??"")}"></div><div class="form-row"><label>Fixed or variable</label><select class="select" name="fixedVariable"><option value="">Not marked</option><option value="Fixed">Fixed</option><option value="Variable">Variable</option></select></div></div><div class="grid two-col"><div class="form-row"><label>Payment method</label><select class="select" name="paymentMethod"><option value="">Not set</option><option value="automatic">Automatic withdrawal</option><option value="manual">Paid by hand</option></select></div><div class="form-row"><label>Paying account</label><select class="select" name="paidFromAccountId"><option value="">Not set</option>${cashAccounts.map((account)=>`<option value="${esc(account.id)}">${esc(account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div></div>`;
+    const notice=scheduleForm.querySelector(".notice");
+    if(notice)notice.before(billFields);else scheduleForm.append(billFields);
+    const savedBill=state.schedule.find((item)=>item.id===modal?.id);
+    billFields.querySelector("[name='fixedVariable']").value=savedBill?.fixedVariable||"";
+    billFields.querySelector("[name='paymentMethod']").value=savedBill?.paymentMethod||"";
+    billFields.querySelector("[name='paidFromAccountId']").value=savedBill?.paidFromAccountId||"";
+    const updateBillFields=()=>{billFields.hidden=typeSelect.value!=="bill";};
+    typeSelect.addEventListener("change",updateBillFields);
+    updateBillFields();
+  }
   app.querySelector("#profileNamesForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -1800,6 +2033,23 @@ function bindModalEvents() {
   app.querySelectorAll(".modal-backdrop[data-action], .modal [data-action]").forEach((button)=>button.addEventListener("click",handleAction));
   app.querySelectorAll(".modal [data-modal]").forEach((button)=>button.addEventListener("click",()=>{modal=button.dataset.modal;if(modal==="import")window.selectedCsv=null;render();bindModalEvents();}));
   const accountType=app.querySelector("#accountForm select[name='accountType']");
+  const accountForm=app.querySelector("#accountForm");
+  if (accountType && accountForm) {
+    const account=state.accounts.find((item)=>item.id===modal?.id);
+    const debtTypes=["Credit card","Line of credit","Car loan","Student loan","Mortgage","Personal loan"];
+    const linkedCash=state.accounts.filter((account)=>account.kind==="cash"&&!account.closed);
+    const debtFields=document.createElement("div");
+    debtFields.className="debt-reminder-fields";
+    debtFields.innerHTML=`<div class="grid two-col"><div class="form-row"><label>Due day of month (optional)</label><input class="input" name="dueDay" type="number" min="1" max="31" value="${esc(account?.dueDay??"")}"></div><div class="form-row"><label>Payment method</label><select class="select" name="paymentMethod"><option value="">Not set</option><option value="automatic">Automatic withdrawal</option><option value="manual">Paid by hand</option></select></div></div><div class="grid two-col"><div class="form-row"><label>Paying account</label><select class="select" name="paidFromAccountId"><option value="">Not set</option>${linkedCash.map((account)=>`<option value="${esc(account.id)}">${esc(account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div><div class="form-row"><label>Hard payoff deadline (optional)</label><input class="input" name="deadlineDate" type="date"></div></div>`;
+    const notice=accountForm.querySelector(".notice");
+    if(notice)notice.before(debtFields);else accountForm.append(debtFields);
+    debtFields.querySelector("[name='paymentMethod']").value=account?.paymentMethod||"";
+    debtFields.querySelector("[name='paidFromAccountId']").value=account?.paidFromAccountId||"";
+    debtFields.querySelector("[name='deadlineDate']").value=account?.deadlineDate||"";
+    const updateDebtVisibility=()=>{debtFields.hidden=!debtTypes.includes(accountType.value);};
+    accountType.addEventListener("change",updateDebtVisibility);
+    updateDebtVisibility();
+  }
   if (accountType && modal?.accountType && !modal.id) {
     const roomInput = app.querySelector("#accountForm input[name='contributionRoom']");
     roomInput.value = fromCents(Number(state.investmentRooms?.[modal.accountType] || 0)).toFixed(2);
@@ -1876,10 +2126,40 @@ function bindModalEvents() {
   }));
   app.querySelector("#scheduleForm")?.addEventListener("submit",async(event)=>{
     event.preventDefault();const data=new FormData(event.currentTarget);
-    const item={id:String(data.get("id")||`schedule-${Date.now()}`),name:String(data.get("name")).trim(),type:String(data.get("type")),amount:Number(data.get("amount")),date:String(data.get("date")),cadence:String(data.get("cadence")),owner:String(data.get("owner")),status:"Expected"};
-    const index=state.schedule.findIndex(entry=>entry.id===item.id);
-    if(index>=0)state.schedule[index]=item;else state.schedule.push(item);
-    if(!await persist())return;modal="";render();showToast("Recurring item added to your forecast.");
+    const id=String(data.get("id")||`schedule-${Date.now()}`);
+    const existing=state.schedule.find((entry)=>entry.id===id);
+    const type=String(data.get("type"));
+    const dueDayRaw=String(data.get("dueDay")||"").trim();
+    const dueDay=dueDayRaw?Number(dueDayRaw):undefined;
+    const paidFromAccountId=String(data.get("paidFromAccountId")||"")||undefined;
+    if(dueDay!==undefined&&(!Number.isInteger(dueDay)||dueDay<1||dueDay>31)){showToast("Due day must be between 1 and 31.");return;}
+    if(paidFromAccountId&&!state.accounts.some((account)=>account.id===paidFromAccountId&&account.kind==="cash"&&!account.closed)){showToast("Choose an open cash account for the bill.");return;}
+    const item={...(existing||{}),id,name:String(data.get("name")).trim(),type,amount:Number(data.get("amount")),date:String(data.get("date")),cadence:String(data.get("cadence")),owner:String(data.get("owner")),status:existing?.status||"Expected",active:existing?.active!==false,
+      ...(type==="bill"?{dueDay,fixedVariable:String(data.get("fixedVariable")||"")||undefined,paymentMethod:String(data.get("paymentMethod")||"")||undefined,paidFromAccountId}: {})};
+    if(existing)state.schedule[state.schedule.indexOf(existing)]=item;else state.schedule.push(item);
+    if(!await persist())return;modal="";render();showToast(type==="bill"?"Repeating bill saved.":"Recurring income saved.");
+  });
+  const goalForm=app.querySelector("#goalForm");
+  goalForm?.elements.namedItem("emergency")?.addEventListener("change",(event)=>{
+    const targetInput=goalForm.elements.namedItem("targetAmount");
+    if(event.currentTarget.checked&&!String(targetInput.value||"").trim())targetInput.value=emergencyFundSuggested().toFixed(2);
+  });
+  goalForm?.addEventListener("submit",async(event)=>{
+    event.preventDefault();
+    const data=new FormData(event.currentTarget);
+    const targetAmount=Number(data.get("targetAmount"));
+    if(!Number.isFinite(targetAmount)||targetAmount<=0){showToast("Enter a positive goal target amount.");return;}
+    const id=String(data.get("id")||`goal-${Date.now()}`);
+    const existing=(state.goals||[]).find((goal)=>goal.id===id);
+    const targetDate=String(data.get("targetDate")||"")||undefined;
+    const linkedAccountIds=[...goalForm.querySelectorAll("input[name='linkedAccountIds']:checked")].map((input)=>input.value);
+    const goal={...(existing||{}),id,name:String(data.get("name")).trim(),targetAmount:roundMoney(targetAmount),targetDate,
+      owner:String(data.get("owner")),share:String(data.get("share")),linkedAccountIds,emergency:data.get("emergency")==="on",
+      status:existing?.status||"active",updatedAt:new Date().toISOString()};
+    state.goals||=[];
+    if(existing)state.goals[state.goals.indexOf(existing)]=goal;else state.goals.unshift(goal);
+    if(!await persist())return;
+    modal="";render();showToast("Savings goal saved. No money was moved.");
   });
   app.querySelector("#budgetForm")?.addEventListener("submit",(event)=>{
     event.preventDefault();
@@ -2280,9 +2560,18 @@ async function saveAccount(event) {
   const acb=Number(data.get("acb")||0);
   const contributionRoomRaw=String(data.get("contributionRoom")||"").trim();
   const contributionRoom=contributionRoomRaw===""?null:Number(contributionRoomRaw);
+  const dueDayRaw=String(data.get("dueDay")||"").trim();
+  const dueDay=dueDayRaw===""?undefined:Number(dueDayRaw);
+  const paymentMethod=String(data.get("paymentMethod")||"")||undefined;
+  const deadlineDate=String(data.get("deadlineDate")||"")||undefined;
   if([balance,startingBalance,limit,acb,...(contributionRoom===null?[]:[contributionRoom])].some(value=>!Number.isFinite(value)||value<0)||(minimumPayment!==null&&(!Number.isFinite(minimumPayment)||minimumPayment<0))||
+    (dueDay!==undefined&&(!Number.isInteger(dueDay)||dueDay<1||dueDay>31))||
     (kind==="liability"&&!HouseholdMath.isNonNegativeDecimal(aprText,2))){showToast("Balances, payments, limits, and rates must be non-negative numbers with rates up to two decimal places.");return;}
   if(accountType==="Credit card"&&minimumPayment===null){showToast("Enter the credit card’s required minimum monthly payment.");app.querySelector("#minimumPaymentInput")?.focus();return;}
+  const paidFromAccountId=String(data.get("paidFromAccountId")||"")||undefined;
+  if(paidFromAccountId&&!state.accounts.some((account)=>account.id===paidFromAccountId&&account.kind==="cash"&&!account.closed)){
+    showToast("Choose an open cash account for the debt payment.");return;
+  }
   const fixedApr=HouseholdMath.fixedDecimal(aprText, 2);
   const id=String(data.get("id")||"");
   const existing=state.accounts.find(account=>account.id===id);
@@ -2293,7 +2582,7 @@ async function saveAccount(event) {
     ...(kind==="cash"?{assetLiquidity:"liquid"}:kind==="investment"?{assetLiquidity:"illiquid"}:{}),
     ...(kind==="cash"?{bucket:accountType==="Emergency fund"?"Emergency":accountType==="Savings"?"Savings":"Chequing"}:{}),
     ...(kind==="investment"?{acb:roundMoney(acb),manual:true,allocation:existing?.allocation||{Equities:50,ETFs:25,Bonds:20,Cash:5}}:{}),
-    ...(kind==="liability"?{startingBalance:roundMoney(Math.max(balance,startingBalance)),apr:fixedApr,minimumPayment:minimumPayment===null?undefined:roundMoney(minimumPayment),monthlyPayment:minimumPayment===null?undefined:roundMoney(minimumPayment),limit:roundMoney(limit),dueDate:String(data.get("dueDate")||""),statementDate:String(data.get("statementDate")||"")}:{}),
+    ...(kind==="liability"?{startingBalance:roundMoney(Math.max(balance,startingBalance)),apr:fixedApr,minimumPayment:minimumPayment===null?undefined:roundMoney(minimumPayment),monthlyPayment:minimumPayment===null?undefined:roundMoney(minimumPayment),limit:roundMoney(limit),dueDate:String(data.get("dueDate")||""),dueDay,paymentMethod,paidFromAccountId,deadlineDate,statementDate:String(data.get("statementDate")||"")}:{}),
     ...(kind==="investment"&&contributionRoom!==null?{contributionRoom:roundMoney(contributionRoom)}:{}),
     ...(existing?{}:{manual:true})
   };
@@ -2498,6 +2787,7 @@ async function persist({classificationChangeReason, budgetCoverReason}={}) {
     const response=await fetch("/api/state",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({
       budget:state.budget,
       schedule:state.schedule,
+      goals:state.goals,
       merchantRules:state.merchantRules,
       homeStock:state.homeStock,
       taxDeductions:state.taxDeductions,
@@ -2510,7 +2800,8 @@ async function persist({classificationChangeReason, budgetCoverReason}={}) {
       investmentRooms:state.investmentRooms,
       classificationChangeReason,
       budgetCoverReason,
-      debtPlanExtraMonthly:state.debtPlanExtraMonthly
+      debtPlanExtraMonthly:state.debtPlanExtraMonthly,
+      debtPlanMonthlyTarget:state.debtPlanMonthlyTarget
     })});
     const result=await response.json();
     if(!response.ok){showToast(result.error||"Could not save household changes.");await loadState();bindModalEvents();return false;}

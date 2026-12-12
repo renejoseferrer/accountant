@@ -7,6 +7,7 @@ const HouseholdMath = require("./public/household-math.js");
 const ReceiptValidation = require("./lib/receipt-validation.cjs");
 const Classification = require("./lib/classification.cjs");
 const Workspace = require("./lib/workspace.cjs");
+const ArchiveExport = require("./lib/archive-export.cjs");
 
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -104,6 +105,7 @@ function normalizeMoneyState(state) {
   (state.budget || []).forEach((item) => { item.target = HouseholdMath.fixedDecimal(String(item.target), 2); });
   state.creditScoreHistory ||= [];
   addCents(state, "debtPlanExtraMonthly");
+  addCents(state, "debtPlanMonthlyTarget");
   Classification.classifyState(state);
   return state;
 }
@@ -504,6 +506,17 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
       if (req.method === "GET" && url.pathname === "/api/state") {
         return send(res, 200, { state: publicState(readData()), user });
       }
+      if (req.method === "GET" && url.pathname === "/api/archive") {
+        const archive = ArchiveExport.buildArchive(readData(true));
+        res.writeHead(200, {
+          "Content-Type": "application/zip",
+          "Content-Length": archive.length,
+          "Content-Disposition": 'attachment; filename="ferrer-accounting-records.zip"',
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff"
+        });
+        return res.end(archive);
+      }
       if (req.method === "GET" && url.pathname.startsWith("/api/receipts/") && url.pathname.endsWith("/file")) {
         const id = decodeURIComponent(url.pathname.split("/").slice(-2)[0]);
         const receipt = (readData().groceryReceipts || []).find((item) => item.id === id);
@@ -826,6 +839,21 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
           }
           state.schedule = update.schedule;
         }
+        if (Array.isArray(update.goals)) {
+          const ids = new Set(update.goals.map((goal) => goal.id));
+          const accountIds = new Set(state.accounts.map((account) => account.id));
+          if (update.goals.length > 500 || ids.size !== update.goals.length || update.goals.some((goal) =>
+            !goal.id || !String(goal.name || "").trim() || goal.name.length > 100 ||
+            !Number.isFinite(Number(goal.targetAmount)) || Number(goal.targetAmount) <= 0 ||
+            !["Savings", "Investments"].includes(goal.share) ||
+            !["Partner A", "Partner B", "Joint"].includes(goal.owner) ||
+            (goal.targetDate && !normalizeDate(goal.targetDate)) ||
+            !["active", "ended"].includes(goal.status) ||
+            !Array.isArray(goal.linkedAccountIds) || goal.linkedAccountIds.some((id) => !accountIds.has(id)))) {
+            return send(res, 400, { error: "Goals need a name, positive target, valid share and status, and existing linked accounts." });
+          }
+          state.goals = update.goals;
+        }
         if (Array.isArray(update.merchantRules)) {
           if (update.merchantRules.length > 1000 || update.merchantRules.some((rule) =>
             !String(rule.merchant || "").trim() || rule.merchant.length > 100 ||
@@ -859,6 +887,10 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
             (account.assetLiquidity !== undefined && !["liquid", "illiquid"].includes(account.assetLiquidity)) ||
             (account.statementDate && !normalizeDate(account.statementDate)) ||
             (account.dueDate && !normalizeDate(account.dueDate)) ||
+            (account.deadlineDate && !normalizeDate(account.deadlineDate)) ||
+            (account.dueDay !== undefined && (!Number.isInteger(Number(account.dueDay)) || Number(account.dueDay) < 1 || Number(account.dueDay) > 31)) ||
+            (account.paymentMethod && !["automatic", "manual"].includes(account.paymentMethod)) ||
+            (account.paidFromAccountId && !update.accounts.some((source) => source.id === account.paidFromAccountId && source.kind === "cash")) ||
             (account.contributionRoom !== undefined && (!Number.isFinite(Number(account.contributionRoom)) || Number(account.contributionRoom) < 0)) ||
             (account.kind === "liability" &&
               (account.apr !== undefined && account.apr !== null && !HouseholdMath.isNonNegativeDecimal(account.apr, 2) ||
@@ -892,6 +924,11 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
           const extra = Number(update.debtPlanExtraMonthly);
           if (!Number.isFinite(extra) || extra < 0) return send(res, 400, { error: "The snowball extra must be a non-negative amount." });
           state.debtPlanExtraMonthly = extra;
+        }
+        if (update.debtPlanMonthlyTarget !== undefined) {
+          const target = Number(update.debtPlanMonthlyTarget);
+          if (!Number.isFinite(target) || target < 0) return send(res, 400, { error: "The monthly debt target must be a non-negative amount." });
+          state.debtPlanMonthlyTarget = target;
         }
         writeData(state);
         return send(res, 200, { state: publicState(state) });
