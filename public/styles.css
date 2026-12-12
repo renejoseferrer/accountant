@@ -22,12 +22,15 @@ body { margin: 0; background: var(--canvas); color: var(--ink); font-family: 'DM
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 .boot-screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; gap: 12px; color: var(--muted); }
-.brand-mark { width: 38px; height: 38px; display: inline-grid; place-items: center; color: #173c2a; background: var(--lime); border-radius: 12px; font: 800 24px Manrope; }
+.brand-mark { width: 42px; height: 42px; display: block; flex: 0 0 auto; object-fit: cover; background: #080808; border: 1px solid #d5b45b; border-radius: 10px; }
 .app-shell { display: grid; grid-template-columns: 248px minmax(0,1fr); min-height: 100vh; }
 .sidebar { position: sticky; top: 0; height: 100vh; padding: 26px 16px 18px; border-right: 1px solid var(--line); background: #fbfcfb; display: flex; flex-direction: column; z-index: 4; }
 .brand { display:flex; align-items:center; gap: 11px; padding: 0 12px; margin-bottom: 32px; }
 .brand-name { font: 800 17px Manrope; letter-spacing: -.5px; }
 .brand-subtitle { color: var(--muted); font-size: 11px; margin-top: 2px; }
+.sidebar .brand { gap: 9px; padding: 0 5px; }
+.sidebar .brand-name { max-width: 154px; font-size: 13px; line-height: 1.15; letter-spacing: -.25px; }
+.sidebar .brand-subtitle { font-size: 10px; }
 .nav-label { color: #a0aaa4; font-size: 10px; text-transform: uppercase; font-weight: 700; letter-spacing: 1.15px; padding: 0 12px; margin: 0 0 10px; }
 .nav-list { display:flex; flex-direction:column; gap: 4px; }
 .nav-link { border:0; color:#68756e; background:transparent; width:100%; min-height:42px; border-radius:10px; display:flex; align-items:center; gap:12px; padding:0 12px; text-align:left; font-weight:600; }
@@ -289,9 +292,13 @@ tr:last-child td { border-bottom:0; }
 .toast { position:fixed; bottom:22px; left:50%; transform:translateX(-50%); z-index:50; display:flex; align-items:center; gap:14px; max-width:min(92vw,680px); padding:11px 12px 11px 16px; border-radius:9px; background:#183d2b; color:#fff; font-size:11px; box-shadow:0 6px 20px #0002; }
 .toast-dismiss { border:0; padding:0 2px; color:inherit; background:transparent; font-size:18px; line-height:1; cursor:pointer; }
 .login-screen { min-height:100vh; display:grid; grid-template-columns:1fr 1fr; background:#fff; }
-.login-art { padding:50px 8vw; background:#153d29; color:#fff; display:flex; flex-direction:column; justify-content:space-between; overflow:hidden; position:relative; }
+.login-art { padding:34px 8vw; background:#153d29; color:#fff; display:flex; flex-direction:column; justify-content:space-between; overflow:hidden; position:relative; }
 .login-art:after { content:"";position:absolute; right:-110px;bottom:-170px;width:500px;height:500px;border:1px solid #ffffff22;border-radius:50%;box-shadow:0 0 0 55px #ffffff0a,0 0 0 110px #ffffff08,0 0 0 165px #ffffff05; }
-.login-art .brand-name { color:#fff; }
+.login-brand { position:relative; z-index:1; align-self:center; width:min(100%,340px); padding:12px; border:1px solid #d5b45b88; border-radius:18px; background:#080808; text-align:center; box-shadow:0 12px 32px #0004; }
+.login-crest { display:block; width:100%; aspect-ratio:1; object-fit:contain; border-radius:10px; background:#050505; }
+.login-brand-name { margin-top:10px; color:#fff; font:800 19px Manrope; letter-spacing:-.4px; }
+.login-brand-tagline { margin-top:3px; color:#e4d7b4; font-size:12px; letter-spacing:.25px; }
+.login-form-brand { display:none; }
 .login-copy { position:relative;z-index:1;max-width:480px; }
 .login-copy h1 { font-size:40px;line-height:1.15;letter-spacing:-1.5px; margin-bottom:18px; }
 .login-copy p { color:#bfd1c4;line-height:1.7;font-size:14px; }
@@ -387,6 +394,9 @@ tr:last-child td { border-bottom:0; }
   .login-screen { grid-template-columns:1fr; }
   .login-art { display:none; }
   .login-form-wrap { min-height:100vh;padding:25px; }
+  .login-form-brand { display:block; width:min(220px,100%); margin:0 auto 20px; }
+  .login-form-brand .login-brand-name { font-size:16px; }
+  .login-form-brand .login-brand-tagline { font-size:11px; }
   .popover { position:fixed;left:50%;top:auto;bottom:18px;transform:translateX(-50%);width:min(310px,calc(100vw - 28px)); }
   .popover:before { display:none; }
   .ledger-table-wrap { overflow:visible; }

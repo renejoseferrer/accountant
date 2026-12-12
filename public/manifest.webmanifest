@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Accountant — Household Finance",
-  "short_name": "Accountant",
-  "description": "A shared household finance dashboard and financial literacy coach.",
+  "name": "Ferrer Accounting & Finance",
+  "short_name": "Ferrer Finance",
+  "description": "Every cent accounted for.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -11,22 +11,16 @@
   "orientation": "any",
   "icons": [
     {
-      "src": "/icons/accountant-192.png",
+      "src": "/icons/ferrer-shield-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/accountant-512.png",
+      "src": "/icons/ferrer-shield-512.webp",
       "sizes": "512x512",
-      "type": "image/png",
+      "type": "image/webp",
       "purpose": "any"
-    },
-    {
-      "src": "/icons/accountant.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "maskable"
     }
   ]
 }

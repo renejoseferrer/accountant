@@ -1,14 +1,14 @@
-const CACHE_NAME = "accountant-shell-v13";
+const CACHE_NAME = "ferrer-finance-shell-v14";
 const APP_SHELL = [
   "/",
   "/index.html",
-  "/styles.css?v=receipt-match-history-20261211",
+  "/styles.css?v=ferrer-brand-20261211",
   "/household-math.js?v=receipt-charges-20261202",
-  "/app.js?v=receipt-match-history-20261211",
+  "/app.js?v=ferrer-brand-20261211",
   "/manifest.webmanifest",
-  "/icons/accountant.svg",
-  "/icons/accountant-192.png",
-  "/icons/accountant-512.png",
+  "/images/ferrer-crest.webp",
+  "/icons/ferrer-shield-192.png",
+  "/icons/ferrer-shield-512.webp",
   "/icons/apple-touch-icon.png"
 ];
 

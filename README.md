@@ -1,4 +1,6 @@
-# Accountant
+# Ferrer Accounting & Finance
+
+Every cent accounted for.
 
 A two-person Canadian household finance dashboard with a responsive website and installable PWA. The local Node server stores household data in JSON; the Vercel deployment uses serverless API functions and Neon for persistent household state.
 
