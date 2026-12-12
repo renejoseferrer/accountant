@@ -60,7 +60,7 @@ Expected paydays and bills remain separate from actual balances. The app include
 ## Budgeting, debts, and investments
 
 - The six main tabs are Overview, Balance Sheet, Smart Ledger, Budgeting, Debts, and Investments. Budgeting contains Budget, Expenses, and Receipts pages; Debts contains Debt Snowball and Credit Score.
-- Add received pay in Budgeting or Smart Ledger. Choose the usual configured split, all to general savings, or five custom amounts that must add up to the income. Allocations are stored as integer cents and flow into budget targets; existing income allocations are retained.
+- Add received pay in Budgeting or Smart Ledger. Choose the usual configured split, all to general savings, or five custom amounts that must add up to the income. Allocations are stored as integer cents and existing income allocations are retained. The category plan and pay-period pace use the current configured budget shares as planning targets; recorded pay assignments remain visible in the ledger.
 - Edit category allocations from Budgeting. Each group must total 100%; covering an overage previews the source and resulting planned amounts, prefers the same share, and records the confirmed change without increasing the total plan.
 - When a receipt item is marked against a high-confidence needs/wants suggestion, confirm the exception before saving; the selected mark and the reason are recorded in Changes by your accountant.
 - Tax, deposits, recycling and environmental fees, bag fees, and negative savings lines remain part of the receipt as recorded.
@@ -87,8 +87,9 @@ Expected paydays and bills remain separate from actual balances. The app include
 
 - The Debt Snowball screen sorts accounts and personal loans from smallest to largest by default, shows minimum payments and balance progress, and lets you record a monthly extra amount or choose another sort.
 - Missing card minimums use issuer-specific estimates for Rogers and PC Financial, or a general estimate for other cards. Optional statement balance, interest and fees improve estimates; otherwise the current balance, APR-based interest and no known fees are used. Check the statement for the actual minimum. Fairstone requires its contractual minimum or a no-minimum choice.
+- Debt details include an optional no-minimum choice; selecting it counts zero without deleting an existing entered payment, which is restored when the choice is cleared.
 - Pay-period pace uses manually scheduled paydays when available, otherwise it estimates the next payday from repeated recorded pay dates; it identifies estimates and does not create records.
 - The emergency fund suggestion annualizes net recorded expenses over the days since the first recorded expense and estimates six months. Short histories are labelled as early estimates; existing goal targets remain unchanged.
-- Baby Steps progress uses a $1,000 starter cushion, non-mortgage debt balances, and a three-month essential-spending estimate. The household’s savings and investment buckets show how the 15/15 portions relate to the stages; this is an educational guide.
+- Baby Steps progress uses a $1,000 starter cushion, non-mortgage debt balances, and a three-month essential-spending estimate. The household’s savings and investment buckets are shown as an educational guide.
 - Add or edit accounts and private loans from the Balance Sheet or Debt Snowball screen. Add/edit paydays and bills from Cash Flow, and enter or edit actual income, spending, and debt payments in the Smart Ledger. Clearing built-in sample data removes only sample records and keeps manual entries and saved grocery receipts.
 - Receipt OCR is performed in the browser using Tesseract.js; receipt images are not uploaded. The OCR library/engine requires internet access. Check the detected store, date, tax, line items, amounts, and budget buckets before saving. Only the reviewed receipt details are stored with household data.
