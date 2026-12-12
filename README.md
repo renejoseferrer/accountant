@@ -58,15 +58,20 @@ Expected paydays and bills remain separate from actual balances. The app include
 ## Budgeting, debts, and investments
 
 - The six main tabs are Overview, Balance Sheet, Smart Ledger, Budgeting, Debts, and Investments. Budgeting contains Budget, Expenses, and Receipts pages; Debts contains Debt Snowball and Credit Score.
-- Add received pay in Budgeting or Smart Ledger. Salary/paycheque entries are assigned to Needs, Wants, Debt Repayment, Savings, and Investments using the configured budget shares; allocations are stored as integer cents and displayed in the ledger.
+- Add received pay in Budgeting or Smart Ledger. Choose the usual configured split, all to general savings, or five custom amounts that must add up to the income. Allocations are stored as integer cents and flow into budget targets; existing income allocations are retained.
 - Edit category allocations from Budgeting. Each group must total 100%; covering an overage previews the source and resulting planned amounts, prefers the same share, and records the confirmed change without increasing the total plan.
 - When a receipt item is marked against a high-confidence needs/wants suggestion, confirm the exception before saving; the selected mark and the reason are recorded in Changes by your accountant.
 - Tax, deposits, recycling and environmental fees, bag fees, and negative savings lines are excluded from optional-item, repeat-purchase, and unusual-price flags. Their recorded amounts and marks remain unchanged.
 - Credit Score is a history and planning view, not a bureau connection. Its estimate is explicitly labeled unofficial; recorded scores can be entered manually.
 - Add investment contributions from Investments. Each is a neutral account-to-account transfer shown in Smart Ledger and Budgeting, not a household expense.
+- Record an opening investment contribution when the money was contributed before the books began. It appears in contribution history and contributed totals without changing investment or cash balances or creating a ledger transfer.
+- Record a dated card credit such as cashback from Smart Ledger. It reduces the selected debt and appears as a neutral ledger row, not income or spending.
 - Smart Ledger can record, edit, and remove neutral manual transfers between distinct open cash or investment accounts. Debt payments use the separate debt-payment entry.
 - Manually entered debt payments can be edited or removed from the ledger. Changes reverse the original cash and debt effects before applying an edit; removal restores both balances.
 - Itemized expenses support negative Savings / discount lines. Ordinary item prices remain non-negative, and all lines must sum to the receipt total.
+- Saved receipt proof is marked manually as matched or not matched to a bank file. CSV imports remain available, but receipt suggestions and bank-amount mismatch reviews are not generated.
+- Receipt OCR corrections to a detected store or item category are remembered for later scans; receipt categories can also be applied to every line at once. The item total must still agree with the receipt total before saving.
+- Changes by your accountant are shown newest first, with older entries available through Show more. Status messages remain dismissible and stay visible for up to 10 seconds.
 - Close an account to exclude its balance from current totals while preserving linked history. Removing an account removes its balance but keeps linked records as history; those records can no longer adjust the removed account.
 - A signed-in partner sets the Accountant's separate passcode from Balance Sheet → Accounts before the first Accountant sign-in; it must differ from the workspace passcode. Afterwards, a partner or the signed-in Accountant can replace it. Changes are attributed to the signed-in profile in Changes by your accountant.
 - Under Balance Sheet → Accounts, either partner or the Accountant can edit partner and household display names. Existing records keep their original ownership identifiers, and historic actor names reflect the current display labels.

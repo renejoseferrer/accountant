@@ -286,7 +286,8 @@ tr:last-child td { border-bottom:0; }
 .connection-choices .button { display:flex; flex-direction:column; align-items:flex-start; gap:4px; min-height:58px; padding:10px 12px; text-align:left; white-space:normal; }
 .connection-choices .button strong { color:#34443a; font-size:12px; }
 .connection-choices .button span { color:var(--muted); font-size:10px; font-weight:400; }
-.toast { position:fixed; bottom:22px; left:50%; transform:translateX(-50%); z-index:50; padding:11px 16px; border-radius:9px; background:#183d2b; color:#fff; font-size:11px; box-shadow:0 6px 20px #0002; }
+.toast { position:fixed; bottom:22px; left:50%; transform:translateX(-50%); z-index:50; display:flex; align-items:center; gap:14px; max-width:min(92vw,680px); padding:11px 12px 11px 16px; border-radius:9px; background:#183d2b; color:#fff; font-size:11px; box-shadow:0 6px 20px #0002; }
+.toast-dismiss { border:0; padding:0 2px; color:inherit; background:transparent; font-size:18px; line-height:1; cursor:pointer; }
 .login-screen { min-height:100vh; display:grid; grid-template-columns:1fr 1fr; background:#fff; }
 .login-art { padding:50px 8vw; background:#153d29; color:#fff; display:flex; flex-direction:column; justify-content:space-between; overflow:hidden; position:relative; }
 .login-art:after { content:"";position:absolute; right:-110px;bottom:-170px;width:500px;height:500px;border:1px solid #ffffff22;border-radius:50%;box-shadow:0 0 0 55px #ffffff0a,0 0 0 110px #ffffff08,0 0 0 165px #ffffff05; }

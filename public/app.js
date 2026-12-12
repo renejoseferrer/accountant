@@ -88,6 +88,7 @@ let manualTransactionSaveInProgress = false;
 let receiptAttachmentDraft = null;
 let receiptTotalTouched = false;
 let receiptSearch = "";
+let classificationHistoryLimit = 50;
 let forecastDays = 30;
 let ledgerSort = { key: "date", direction: "desc" };
 let plaidConfigured = false;
@@ -489,9 +490,11 @@ function returnTasksMarkup() {
     : `<div class="empty-state">No open return reminders.</div>`}${completed.map((task) => `<div class="metric-row flag-card"><span>${esc(task.itemName)} · ${esc(task.status)}${task.keptReason ? ` — ${esc(task.keptReason)}` : ""}</span><small>${cad(fromCents(task.amountCents))}</small><button class="button small" data-action="return-task-delete" data-task-id="${esc(task.id)}">Delete task</button></div>`).join("")}`);
 }
 function classificationChangesMarkup() {
-  const changes = state.classificationChanges || [];
-  return sectionCard("Changes by your accountant", "Classification and category edits are recorded with a reason.", changes.length
-    ? `<div class="metric-list">${changes.slice(0, 50).map((change) => `<div class="metric-row"><span><strong>${esc(change.targetName)}</strong><small>${esc(change.field)}: ${esc(change.from)} → ${esc(change.to)} · ${esc(change.reason)}</small></span><small>${householdTimestampLabel(change.changedAt)} · ${esc(displayName(change.changedBy))}</small></div>`).join("")}</div>`
+  const changes = (state.classificationChanges || []).slice().sort((left, right) =>
+    String(right.changedAt || "").localeCompare(String(left.changedAt || "")));
+  const visible = changes.slice(0, classificationHistoryLimit);
+  return sectionCard("Changes by your accountant", "All recorded changes, with timestamps and the profile that made them.", changes.length
+    ? `<div class="metric-list">${visible.map((change) => `<div class="metric-row"><span><strong>${esc(change.targetName)}</strong><small>${esc(change.field)}: ${esc(change.from)} → ${esc(change.to)} · ${esc(change.reason)}</small></span><small>${householdTimestampLabel(change.changedAt)} · ${esc(displayName(change.changedBy))}</small></div>`).join("")}</div>${visible.length < changes.length ? `<button type="button" class="button small" data-action="history-show-more">Show more changes (${changes.length - visible.length} remaining)</button>` : ""}`
     : `<div class="empty-state">No classification changes recorded.</div>`);
 }
 
@@ -581,17 +584,16 @@ function ownerBreakdown() {
 }
 function transactionRow(t) {
   const signed = t.type === "income" ? "+" : t.type === "expense" ? "−" : "";
-  const badge = t.type === "transfer" ? `<span class="pill">${esc(t.category === "Debt repayment" ? "Debt repayment · neutral" : t.category === "Investment contribution" ? "Investment · neutral" : t.category === "General savings" ? "General savings · neutral" : "Internal transfer · neutral")}</span>` : t.type === "income" ? `<span class="pill green">Income</span>` : Array.isArray(t.splits) && t.splits.length ? `<span class="pill">${esc(t.splits.map((split)=>split.category).join(" + "))}</span>` : `<span class="pill">${esc(t.category)}</span>`;
+  const badge = t.type === "transfer" ? `<span class="pill">${esc(t.category === "Debt repayment" ? "Debt repayment · neutral" : t.category === "Investment contribution" ? "Investment · neutral" : t.category === "General savings" ? "General savings · neutral" : t.category === "Card credit" ? "Card credit · neutral" : "Internal transfer · neutral")}</span>` : t.type === "income" ? `<span class="pill green">Income</span>` : Array.isArray(t.splits) && t.splits.length ? `<span class="pill">${esc(t.splits.map((split)=>split.category).join(" + "))}</span>` : `<span class="pill">${esc(t.category)}</span>`;
   const linkedReceipt = receiptForTransaction(t);
   const receiptAction = linkedReceipt ? `<button class="table-action" type="button" data-view-receipt="${esc(linkedReceipt.id)}">Items / proof</button>` : "";
-  const agreement = linkedReceipt ? expenseAgreement(linkedReceipt) : null;
-  const review = agreement?.status === "needs review" ? `<span class="pill amber">Needs review</span>` : t.receiptMatchRole === "bank-record" ? `<span class="pill">Linked bank record</span>` : "";
+  const review = "";
   const classified=allClassificationItems().filter((item)=>item.transactionId===t.id);
   const essentialsCents=classified.filter((item)=>item.classification==="Essentials").reduce((sum,item)=>sum+item.amountCents,0);
   const wantsCents=classified.filter((item)=>item.classification==="Wants").reduce((sum,item)=>sum+item.amountCents,0);
   const flagCount=classified.reduce((sum,item)=>sum+classificationFlags(item).length,0);
   const classSummary=classified.length?`<small class="classification-row-summary">${cad(fromCents(essentialsCents))} Essentials · ${cad(fromCents(wantsCents))} Wants${flagCount?` · ${flagCount} flag(s)`:""}</small>`:"";
-  const payShares=t.payAllocationCents?`<small class="classification-row-summary">Pay assigned: ${Object.entries(t.payAllocationCents).map(([share,cents])=>`${esc(share)} ${cad(fromCents(cents))}`).join(" · ")}</small>`:"";
+  const payShares=t.payAllocationCents?`<small class="classification-row-summary">Pay assigned: ${Object.entries(t.payAllocationCents).map(([share,cents])=>`${esc(share)} ${cad(fromCents(HouseholdMath.shareCents(cents,t.owner,view,jointShare)))}`).join(" · ")}</small>`:"";
   const importRemove = t.note === "CSV import" ? `<button type="button" class="table-action" data-action="import-delete" data-transaction-id="${esc(t.id)}">Remove import</button>` : "";
   const manualActions = t.manualTransfer === true
     ? `<button type="button" class="table-action" data-edit-transfer="${esc(t.id)}">Edit</button><button type="button" class="table-action" data-action="transaction-delete" data-transaction-id="${esc(t.id)}">Remove</button>`
@@ -618,6 +620,13 @@ function allocatePayCents(amountValueCents) {
   const amounts = HouseholdMath.allocateBasisPointCents(amountValueCents, shares.map(([, basisPoints]) => basisPoints));
   return Object.fromEntries(shares.map(([label], index) => [label, amounts[index]]));
 }
+const PAY_ALLOCATION_FIELDS = [
+  ["Needs", "Essentials", "splitNeeds"],
+  ["Wants", "Fun / Wants", "splitWants"],
+  ["Debt Repayment", "Debt Payoff", "splitDebt"],
+  ["Savings", "General Savings", "splitSavings"],
+  ["Investments", "Investments / Wealth", "splitInvestments"]
+];
 function recentTransactions(limit = 5, filter = () => true) {
   const rows = visibleTransactions().filter(filter).slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, limit);
   if (!rows.length) return `<tr><td colspan="7" class="empty-state">No transactions match this view.</td></tr>`;
@@ -769,7 +778,7 @@ function cashflowScreen() {
   const variableExpenses = subtractMoney(m.expenses, fixedExpenses);
   const payTransactions=visibleTransactions().filter((transaction)=>transaction.type==="income"&&transaction.isPay);
   return `${pageHeading("Give every dollar a job", "Budgeting", "Assign received pay to your household plan; expected pay and bills stay out of today's balances.", `<button class="button" data-action="transaction-add">+ Add income</button><button class="button primary" data-modal="schedule">+ Add recurring item</button>`)}
-    ${sectionCard("Money In", "Expected income is from the recurring schedule; received income is the actual ledger total.", `<div class="metric-list"><div class="metric-row"><span>Expected this month</span><strong>${cad(expectedThisMonth)}</strong></div><div class="metric-row"><span>Income received</span><strong>${cad(m.income)}</strong></div><div class="metric-row"><span>Expected pay dates remain planning-only</span><strong class="pill amber">Expected</strong></div>${payTransactions.map((transaction)=>`<div class="metric-row"><span>${esc(transaction.merchant)} · ${dateLabel(transaction.date)}<small>Auto-assigned to the household plan</small></span><strong>${Object.entries(transaction.payAllocationCents||{}).map(([share,cents])=>`${esc(share)} ${cad(fromCents(cents))}`).join(" · ")}</strong></div>`).join("")}</div>`)}
+    ${sectionCard("Money In", "Expected income is from the recurring schedule; received income is the actual ledger total.", `<div class="metric-list"><div class="metric-row"><span>Expected this month</span><strong>${cad(expectedThisMonth)}</strong></div><div class="metric-row"><span>Income received</span><strong>${cad(m.income)}</strong></div><div class="metric-row"><span>Expected pay dates remain planning-only</span><strong class="pill amber">Expected</strong></div>${payTransactions.map((transaction)=>`<div class="metric-row"><span>${esc(transaction.merchant)} · ${dateLabel(transaction.date)}<small>Assigned using the selected income split</small></span><strong>${Object.entries(transaction.payAllocationCents||{}).map(([share,cents])=>`${esc(share)} ${cad(fromCents(HouseholdMath.shareCents(cents,transaction.owner,view,jointShare)))}`).join(" · ")}</strong></div>`).join("")}</div>`)}
     <div class="grid stats-grid">${statCard("Safe-to-Spend", cad(m.safe), `${cad(m.liquidChecking)} chequing − ${cad(m.dueBeforePay)} near-term bills`, "◈", `${cad(m.liquidChecking)} − ${cad(m.dueBeforePay)} = ${cad(m.safe)}`)}${statCard(`Expected income · ${forecastDays} days`, cad(expectedIncome), "Not counted in current net worth", "↗", "Expected deposits are not yet cash")} ${statCard(`Bills due · ${forecastDays} days`, cad(bills), "Upcoming bills & statements", "↘", `${cad(bills)} expected payments`)}${statCard("Actual cash flow", cad(cashFlowNet), `${cad(m.income)} income − ${cad(m.expenses)} expenses`, "↔", `${cad(m.income)} − ${cad(m.expenses)} = ${cad(cashFlowNet)}`)}</div>
     <div class="grid content-grid"><section class="card section-card"><div class="card-header"><div><h2>Expected vs. actual timeline</h2><p>Actuals reconcile within ±3 days and ±15% of an expected amount</p></div><div class="heading-actions">${[30,60,90].map((days)=>`<button class="button small ${forecastDays===days?"primary":""}" data-forecast-days="${days}">${days} days</button>`).join("")}</div></div>${scheduleList(forecast.length, forecastDays)}</section><section class="card"><div class="card-header"><div><h2>Safe-to-spend</h2><p>Before your next payday</p></div></div><div class="asset-total">${cad(m.safe)}<small>Current chequing balance less bills due before payday</small></div><div class="metric-list"><div class="metric-row"><span>Liquid chequing balances</span><strong>${cad(m.liquidChecking)}</strong></div><div class="metric-row"><span>Upcoming scheduled bills</span><strong>− ${cad(m.dueBeforePay)}</strong></div><div class="metric-row"><span>${term("Safe-to-Spend", "", `${cad(m.liquidChecking)} − ${cad(m.dueBeforePay)} = ${cad(m.safe)}`)}</span><strong>${cad(m.safe)}</strong></div></div><div style="padding:0 20px 18px"><div class="notice">${term("Reconciliation", "", reconciliationCalculation)} Paydays and bills remain Expected until a matching bank transaction clears.</div></div></section></div>
     <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Monthly budget targets</h2><p>${budgetSplitLabel()} split · based on estimated household take-home pay</p></div><button class="button small" data-action="budget">Customize targets</button></div>${budgetMarkup()}</section><section class="card"><div class="card-header"><div><h2>Fixed vs. variable</h2><p>All actual spending is included in one of these two groups.</p></div></div><div class="metric-list"><div class="metric-row"><span>${term("Gross vs. Net Income", "", `${cad(m.grossMonthly)} gross − ${cad(subtractMoney(m.grossMonthly,m.netMonthly))} estimated deductions = ${cad(m.netMonthly)} planned net deposits`)}</span><strong>${cad(m.income)} cleared net</strong></div><div class="metric-row"><span>${term("Fixed vs. Variable Expenses", "", `${cad(fixedExpenses)} fixed-style + ${cad(variableExpenses)} variable-style = ${cad(m.expenses)}`)}</span><strong>${cad(m.expenses)}</strong></div><div class="metric-row"><span>Fixed-style categories</span><strong>${cad(fixedExpenses)}</strong></div><div class="metric-row"><span>Variable-style categories</span><strong>${cad(variableExpenses)}</strong></div><div class="metric-row"><span>${term("Savings Rate", "", `${cad(subtractMoney(m.income,m.expenses))} ÷ ${cad(m.income)} = ${pct(m.savingsRate,1)}`)}</span><strong>${pct(m.savingsRate,1)}</strong></div></div></section></div>`;
@@ -794,7 +803,7 @@ function ledgerScreen() {
   const merchants=["All merchants",...new Set(state.transactions.map((transaction)=>transaction.merchant))];
   const owners=["All owners","Partner A","Partner B","Joint"];
   const accounts=["All accounts",...new Set(state.transactions.map((transaction)=>transaction.account).filter(Boolean))];
-  return `${pageHeading("Every dollar, in the right place", "Smart Ledger", "Card purchases count as expenses; repayments and transfers stay neutral.", `<button class="button" data-action="transaction-add">+ Add income / debt payment</button><button class="button" data-action="receipt-manual">+ Add itemized expense</button><button class="button primary" data-modal="import">Open CSV</button>`)}
+  return `${pageHeading("Every dollar, in the right place", "Smart Ledger", "Card purchases count as expenses; repayments and transfers stay neutral.", `<button class="button" data-action="transaction-add">+ Add income / debt payment</button><button class="button" data-action="card-credit-add">+ Record card credit</button><button class="button" data-action="receipt-manual">+ Add itemized expense</button><button class="button primary" data-modal="import">Open CSV</button>`)}
     <div class="notice bank-sync-status">CSV import works and can be used to bring in transactions.</div>
     <div class="grid stats-grid">${statCard("Actual income", cad(metrics().income), "Cleared deposits only", "↗", `${cad(metrics().income)} actual income`)}${statCard("Purchases & bills", cad(metrics().expenses), "Includes credit-card purchases once", "↘", `${cad(metrics().expenses)} categorized expenses`)}${statCard("Monthly Debt Paid", cad(metrics().debtPaid), "Not double-counted as an expense", "⌁", `${cad(metrics().debtPaid)} cleared repayments`)}${statCard("Investment contributions", cad(metrics().invested), "Tracked separately from spending", "◉", `${cad(metrics().invested)} contributions`)}</div>
     <section class="card section-card"><div class="section-title-row"><div><h2>Transactions</h2><p class="muted" style="font-size:11px;margin:5px 0 0">${transactions.length} records · use Split to allocate a multi-category purchase</p></div><button class="button small" data-action="merchant-rules">Merchant rules (${state.merchantRules.length})</button></div><div class="filter-row"><input class="input search-input" id="ledgerSearch" value="${esc(search)}" placeholder="Search merchant, category, account…"><select class="select" id="kindFilter">${["All kinds","Income","Expenses","Transfers","Scheduled"].map((kind)=>`<option ${ledgerFilters.kind===kind?"selected":""}>${kind}</option>`).join("")}</select><select class="select" id="merchantFilter">${merchants.map((merchant)=>`<option ${ledgerFilters.merchant===merchant?"selected":""}>${esc(merchant)}</option>`).join("")}</select><select class="select" id="categoryFilter">${categories.map((category) => `<option ${category === categoryFilter ? "selected" : ""}>${esc(category)}</option>`).join("")}</select><select class="select" id="ownerFilter">${owners.map((owner)=>`<option ${ledgerFilters.owner===owner?"selected":""}>${owner}</option>`).join("")}</select><select class="select" id="accountFilter">${accounts.map((account)=>`<option ${ledgerFilters.account===account?"selected":""}>${esc(account)}</option>`).join("")}</select></div><div class="table-wrap ledger-table-wrap"><table class="ledger-table mobile-table">${ledgerTableHeader(["Date", "Merchant", "Category", "Owner", "Account", "Amount", "Actions"])}<tbody>${transactions.length ? transactions.map(transactionRow).join("") : `<tr><td colspan="7" class="empty-state">No transactions match these filters.</td></tr>`}</tbody></table></div></section>
@@ -841,19 +850,6 @@ function receiptItemCents(item) {
   if (Number.isSafeInteger(item.lineTotalCents)) return item.lineTotalCents;
   return amountCents(item, "amount");
 }
-function receiptCandidate(receipt, transaction) {
-  if (!receipt || !transaction || transaction.type !== "expense") return false;
-  const receiptDate = new Date(`${receipt.date}T12:00:00Z`);
-  const transactionDate = new Date(`${transaction.date}T12:00:00Z`);
-  if (!Number.isFinite(receiptDate.getTime()) || !Number.isFinite(transactionDate.getTime()) ||
-      Math.abs(receiptDate - transactionDate) > 3 * 86400000) return false;
-  const receiptName = String(receipt.merchant || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-  const transactionName = String(transaction.merchant || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (!receiptName || !transactionName) return false;
-  if (receiptName.includes(transactionName) || transactionName.includes(receiptName)) return true;
-  return String(receipt.merchant || "").toLowerCase().split(/[^a-z0-9]+/)
-    .some((word) => word.length >= 4 && String(transaction.merchant || "").toLowerCase().includes(word));
-}
 function receiptForTransaction(transaction) {
   return (state.groceryReceipts || []).find((receipt) =>
     receipt.id === transaction?.receiptId || receipt.expenseTransactionId === transaction?.id);
@@ -862,71 +858,29 @@ function expenseAgreement(receipt) {
   const receiptCents = Number(receipt.receiptTotalCents ?? receipt.expenseTotalCents ?? 0);
   const ledger = state.transactions.find((item) => item.id === receipt.expenseTransactionId);
   const ledgerCents = ledger ? amountCents(ledger, "amount") : Number(receipt.ledgerTotalCents ?? receipt.expenseTotalCents ?? receiptCents);
-  const bank = receipt.matchedTransactionId ? state.transactions.find((item) => item.id === receipt.matchedTransactionId) : null;
-  if (!bank) return { status: "waiting", label: "Waiting for a bank match", receiptCents, ledgerCents, bankCents: null, lines: [] };
-  const bankCents = amountCents(bank, "amount");
-  const lines = [];
-  const differ = (left, leftCents, right, rightCents) => {
-    if (leftCents === rightCents) return;
-    lines.push(`${left} ${cad(fromCents(leftCents))} and ${right} ${cad(fromCents(rightCents))} differ by ${cad(fromCents(Math.abs(rightCents - leftCents)))}`);
-  };
-  differ("Receipt", receiptCents, "Ledger", ledgerCents);
-  differ("Receipt", receiptCents, "Bank", bankCents);
-  differ("Ledger", ledgerCents, "Bank", bankCents);
-  return lines.length
-    ? { status: "needs review", label: "Needs review", receiptCents, ledgerCents, bankCents, lines }
-    : { status: "matched", label: "Matched — all three totals agree", receiptCents, ledgerCents, bankCents, lines };
+  return { receiptCents, ledgerCents };
 }
 function agreementMarkup(receipt) {
   const agreement = expenseAgreement(receipt);
-  const numbers = `<div class="receipt-check-numbers"><span>Receipt: ${cad(fromCents(agreement.receiptCents))}</span><span>Ledger: ${cad(fromCents(agreement.ledgerCents))}</span><span>Bank: ${agreement.bankCents == null ? "not matched" : cad(fromCents(agreement.bankCents))}</span></div>`;
-  if (agreement.status === "waiting") return `${numbers}<div class="notice">Waiting for a bank match. This is not a mismatch.</div>`;
-  if (agreement.status === "matched") return `${numbers}<div class="notice">Matched — all three totals agree.</div>`;
-  return `${numbers}<div class="notice receipt-mismatch"><strong>Needs review.</strong> ${agreement.lines.map(esc).join(" ")}</div>`;
-}
-function unmatchedBankTransactions() {
-  return state.transactions.filter((transaction) =>
-    transaction.type === "expense" && transaction.status !== "Superseded" && transaction.source !== "receipt" &&
-    !transaction.receiptId && (transaction.bankImported || transaction.note === "CSV import" || transaction.note === "Bank sync"));
-}
-function receiptSuggestions() {
-  return (state.groceryReceipts || []).flatMap((receipt) => {
-    if (receipt.matchedTransactionId) return [];
-    const receiptCents = Number(receipt.receiptTotalCents ?? receipt.expenseTotalCents ?? 0);
-    return unmatchedBankTransactions().filter((transaction) =>
-      !(receipt.rejectedTransactionIds || []).includes(transaction.id) &&
-      !(transaction.rejectedReceiptIds || []).includes(receipt.id) &&
-      receiptCandidate(receipt, transaction) &&
-      amountCents(transaction, "amount") === receiptCents
-    ).map((transaction) => ({ receipt, transaction }));
-  });
-}
-function suggestionCard({ receipt, transaction }) {
-  const receiptCents = Number(receipt.receiptTotalCents ?? receipt.expenseTotalCents ?? 0);
-  const bankCents = amountCents(transaction, "amount");
-  return `<article class="receipt-card"><div class="receipt-card-head"><strong>${esc(receipt.merchant)} · ${dateLabel(receipt.date)} · ${cad(fromCents(receiptCents))}</strong><span class="pill amber">Suggested · not matched</span></div><div class="receipt-check-numbers"><span>Receipt store: ${esc(receipt.merchant)}</span><span>Bank store: ${esc(transaction.merchant)}</span><span>Bank date: ${dateLabel(transaction.date)}</span><span>Bank amount: ${cad(fromCents(bankCents))}</span></div><p class="muted">Amount, date, and store match. Nothing is linked until you confirm.</p><div class="receipt-card-actions"><button type="button" class="button small primary" data-action="receipt-confirm" data-receipt-id="${esc(receipt.id)}" data-transaction-id="${esc(transaction.id)}">Confirm</button><button type="button" class="button small" data-action="receipt-reject" data-receipt-id="${esc(receipt.id)}" data-transaction-id="${esc(transaction.id)}">Reject</button></div></article>`;
+  return `<div class="receipt-check-numbers"><span>Receipt: ${cad(fromCents(agreement.receiptCents))}</span><span>Ledger: ${cad(fromCents(agreement.ledgerCents))}</span></div>`;
 }
 function babyStepsScreen(subpage = "expenses") {
   const receipts=state.groceryReceipts||[];
   const filteredReceipts=receipts.filter((receipt)=>
     !receiptSearch||`${receipt.merchant} ${(receipt.items||[]).map((item)=>item.name).join(" ")}`.toLowerCase().includes(receiptSearch.toLowerCase())
   ).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
-  const suggestions=receiptSuggestions();
-  const reviewReceipts=(state.groceryReceipts||[]).filter((receipt)=>expenseAgreement(receipt).status==="needs review");
-  const suggestionMarkup=`<section class="card section-card" id="receiptSuggestions"><div class="section-title-row"><div><h2>Suggested receipt matches</h2><p class="muted" style="font-size:11px;margin:5px 0 0">Imported bank rows that match a saved receipt on amount, date, and store. Nothing is linked until you press Confirm. Reject only hides the suggestion.</p></div><span class="pill">${suggestions.length} suggested</span></div>${suggestions.length?suggestions.map(suggestionCard).join(""):`<div class="empty-state">No unmatched imported transaction currently matches a saved receipt on amount, date, and store.</div>`}</section>`;
-  const reviewMarkup=`<section class="card section-card" id="needsReviewList"><div class="section-title-row"><div><h2>Needs review</h2><p class="muted" style="font-size:11px;margin:5px 0 0">Receipt, ledger, and bank totals that do not agree to the cent.</p></div><span class="pill ${reviewReceipts.length?"amber":"green"}">Needs review: ${reviewReceipts.length}</span></div>${reviewReceipts.length?reviewReceipts.map((receipt)=>`<article class="receipt-card"><div class="receipt-card-head"><strong>${esc(receipt.merchant)} · ${dateLabel(receipt.date)}</strong><span class="pill amber">Needs review</span></div>${agreementMarkup(receipt)}<button type="button" class="button small" data-view-receipt="${esc(receipt.id)}">Open expense</button></article>`).join(""):`<div class="empty-state">No expenses need review.</div>`}</section>`;
   const receiptMarkup=filteredReceipts.length?filteredReceipts.map((receipt)=>{
     const agreement=expenseAgreement(receipt);
-    const status=agreement.status==="matched"?`<span class="pill green">${esc(agreement.label)}</span>`:agreement.status==="needs review"?`<span class="pill amber">Needs review</span>`:`<span class="pill">Waiting for a bank match</span>`;
+    const matched=receipt.matched===true;
+    const status=`<span class="pill ${matched?"green":""}">${matched?"Matched to bank file":"Not matched yet"}</span>`;
     const items=(receipt.items||[]).map((item,index)=>{const entry={...item,name:item.name,merchant:receipt.merchant,date:receipt.date,receiptId:receipt.id,transactionId:receipt.expenseTransactionId,index,amountCents:receiptItemCents(item)};const flags=classificationFlags(entry);return `<li><span><strong>${esc(item.name)}</strong> · ${Number(item.quantity||1)} × ${cad(fromCents(Number(item.unitPriceCents??receiptItemCents(item))))} · ${esc(categoryLabel(item.category||item.bucket||"Uncategorized"))} · <span class="pill">${esc(markLabel(item.classification))}</span>${flags.map((reason)=>`<small class="classification-flag">${esc(reason)}</small>`).join("")}</span><strong>${cad(fromCents(receiptItemCents(item)))}</strong></li>`;}).join("");
-    return `<article class="receipt-card"><div class="receipt-card-head"><div><strong>${esc(receipt.merchant)}</strong><div class="muted">${dateLabel(receipt.date)} · ${esc(displayName(receipt.owner||"Household"))} · ${esc(state.accounts.find((account)=>account.id===receipt.accountId)?.name||"Payment account")}</div></div>${status}</div><ul class="receipt-item-list">${items}</ul><div class="receipt-card-total"><strong>Receipt total ${cad(fromCents(agreement.receiptCents))}</strong>${agreementMarkup(receipt)}</div><div class="receipt-card-actions"><button type="button" class="button small" data-view-receipt="${esc(receipt.id)}">View expense details</button>${receipt.hasAttachment?`<a class="button small" href="/api/receipts/${encodeURIComponent(receipt.id)}/file" target="_blank" rel="noopener">Open original ${receipt.attachmentType==="application/pdf"?"PDF":"photo"}</a>`:'<span class="muted">No receipt file attached</span>'}</div></article>`;
+    return `<article class="receipt-card"><div class="receipt-card-head"><div><strong>${esc(receipt.merchant)}</strong><div class="muted">${dateLabel(receipt.date)} · ${esc(displayName(receipt.owner||"Household"))} · ${esc(state.accounts.find((account)=>account.id===receipt.accountId)?.name||"Payment account")}</div></div>${status}</div><ul class="receipt-item-list">${items}</ul><div class="receipt-card-total"><strong>Receipt total ${cad(fromCents(agreement.receiptCents))}</strong>${agreementMarkup(receipt)}</div><div class="receipt-card-actions"><button type="button" class="button small" data-view-receipt="${esc(receipt.id)}">View expense details</button><button type="button" class="button small" data-action="receipt-match-toggle" data-receipt-id="${esc(receipt.id)}" data-matched="${matched?"true":"false"}">${matched?"Mark not matched":"Mark matched"}</button>${receipt.hasAttachment?`<a class="button small" href="/api/receipts/${encodeURIComponent(receipt.id)}/file" target="_blank" rel="noopener">Open original ${receipt.attachmentType==="application/pdf"?"PDF":"photo"}</a>`:'<span class="muted">No receipt file attached</span>'}</div></article>`;
   }).join(""):`<div class="empty-state">${receipts.length?"No saved expenses match your search.":"No itemized expenses yet. Add one by hand or upload a receipt photo."}</div>`;
   const taxReceipts = (state.taxDeductions || []).filter((item) => relevantOwner(item.owner) > 0);
   const taxYears=[...new Set(taxReceipts.map((item)=>item.date.slice(0,4)))].sort((a,b)=>b.localeCompare(a));
   const taxRows=taxYears.map((year)=>`<h3>${esc(year)}</h3><div class="table-wrap"><table class="mobile-table">${tableHeader(["Date","Merchant","Category","Owner","Tag","Amount"])}<tbody>${taxReceipts.filter((item)=>item.date.startsWith(year)).map((item)=>`<tr><td>${dateLabel(item.date)}</td><td>${esc(item.merchant)}</td><td>${esc(item.category)}</td><td>${esc(displayName(item.owner))}</td><td>${esc(item.tag)}</td><td class="amount">${cad(sharedAmount(item.amount,item.owner))}</td></tr>`).join("")}</tbody></table></div>`).join("");
   if (subpage === "receipts") {
     return `${pageHeading("Proof attached to the books","Receipts","Capture or review receipt proof. Saved expenses remain the same records used in Expenses, Smart Ledger, and Budgeting.",`<button class="button" data-action="tax-export">↓ Export tax CSV</button><button class="button primary" data-action="receipt-scan">＋ Upload / take receipt photo</button><button class="button" data-action="receipt-manual">Add expense by hand</button>`)}
-      ${reviewMarkup}${suggestionMarkup}
       ${sectionCard("Saved receipt proof","Original image or PDF files open from their expense record.",`<div class="filter-row"><input class="input search-input" id="receiptSearch" placeholder="Search store or item…" value="${esc(receiptSearch)}"></div>${receiptMarkup}`)}
       ${sectionCard("Tax receipts","Deductible records organized by year.",taxRows || `<div class="empty-state">No deductible receipts are tagged in this view.</div>`)}`;
   }
@@ -939,22 +893,45 @@ function receiptsScreen() { return babyStepsScreen("receipts"); }
 function investmentsScreen() {
   const accounts = visibleAccounts((a) => a.kind === "investment");
   const contributions = visibleTransactions().filter((transaction) => transaction.category === "Investment contribution");
-  const totalContributed = sumMoney(contributions.map((transaction) => transaction.shownAmount));
-  const contributionRows = contributions.slice().sort((a, b) => b.date.localeCompare(a.date)).map((transaction) =>
-    `<tr><td>${dateLabel(transaction.date)}</td><td>${esc(state.accounts.find((account)=>account.id===transaction.targetAccountId)?.accountType || transaction.account || "Investment account")}</td><td>${esc(displayName(transaction.owner))}</td><td class="amount">${cad(transaction.shownAmount)}</td></tr>`
+  const openingContributions = (state.openingInvestmentContributions || []).filter((entry) => relevantOwner(entry.owner) > 0);
+  const totalContributed = sumMoney([
+    ...contributions.map((transaction) => transaction.shownAmount),
+    ...openingContributions.map((entry) => sharedAmount(fromCents(entry.amountCents), entry.owner))
+  ]);
+  const contributionRows = [
+    ...contributions.map((transaction) => ({
+      date:transaction.date,
+      account:state.accounts.find((account)=>account.id===transaction.targetAccountId)?.accountType || transaction.account || "Investment account",
+      owner:transaction.owner,
+      amount:transaction.shownAmount,
+      opening:false
+    })),
+    ...openingContributions.map((entry) => ({
+      date:entry.date || "",
+      account:state.accounts.find((account)=>account.id===entry.accountId)?.accountType || "Investment account",
+      owner:entry.owner,
+      amount:sharedAmount(fromCents(entry.amountCents), entry.owner),
+      opening:true
+    }))
+  ].sort((a, b) => b.date.localeCompare(a.date)).map((entry) =>
+    `<tr><td>${entry.date ? dateLabel(entry.date) : "Opening amount"}</td><td>${esc(entry.account)}${entry.opening ? `<small class="muted" style="display:block">Already contributed</small>` : ""}</td><td>${esc(displayName(entry.owner))}</td><td class="amount">${cad(entry.amount)}</td></tr>`
   ).join("");
   const types = [["TFSA", "Tax-Free Savings (TFSA)"], ["RRSP", "Retirement Savings (RRSP)"], ["FHSA", "First Home Savings (FHSA)"], ["Non-Registered", "Non-Registered"]];
   const placeholders = types.filter(([type]) => !state.accounts.some((account) => account.kind === "investment" && !account.closed && account.accountType === type));
-  return `${pageHeading("Build long-term savings", "Investments", "Track contributions only. Investment performance and returns are not calculated or shown.", `<button class="button primary" data-action="contribution-add">+ Add contribution</button>`)}
+  return `${pageHeading("Build long-term savings", "Investments", "Track contributions only. Investment performance and returns are not calculated or shown.", `<button class="button" data-action="opening-contribution-add">Record already contributed</button><button class="button primary" data-action="contribution-add">+ Add contribution</button>`)}
     <div class="grid stats-grid">${statCard("Contributed", cad(totalContributed), "Recorded investment contributions in this view", "◉", `${cad(totalContributed)} in contribution ledger records`)}</div>
     ${sectionCard("Investment setup","These placeholders are not accounts. Enter your own room figures; $0.00 is a starting value, not verified CRA room.", `<div class="metric-list">${placeholders.map(([type, label]) => `<div class="metric-row"><span><strong>${esc(label)}</strong><small>Setup placeholder · ${cad(0)} contributed</small></span><label>Room <input class="input investment-room" type="number" min="0" step="0.01" data-type="${esc(type)}" value="${fromCents(Number(state.investmentRooms?.[type] || 0)).toFixed(2)}"></label><button class="button small" data-action="investment-setup" data-type="${esc(type)}">Set up account</button></div>`).join("") || `<div class="empty-state">All investment types have been set up.</div>`}</div>${placeholders.length ? `<button class="button small primary" data-action="investment-rooms-save">Save room figures</button>` : ""}`)}
     ${sectionCard("Investment accounts","Contribution totals come from ledger records; room values are entered by the owner.",`<div class="metric-list">${accounts.map((account)=>{
       const accountContributions=contributions.filter((transaction)=>transaction.targetAccountId===account.id);
-      const contributed=sumMoney(accountContributions.map((transaction)=>transaction.shownAmount));
+      const openingForAccount=openingContributions.filter((entry)=>entry.accountId===account.id);
+      const contributed=sumMoney([
+        ...accountContributions.map((transaction)=>transaction.shownAmount),
+        ...openingForAccount.map((entry)=>sharedAmount(fromCents(entry.amountCents), entry.owner))
+      ]);
       const room=cad(sharedAmount(account.contributionRoom || 0,account.owner));
-      return `<div class="metric-row"><span><strong>${esc(account.accountType || account.name)}</strong><small>${esc(account.name)} · ${esc(displayName(account.owner))} · ${accountContributions.length} contribution(s)</small></span><span class="amount">${cad(contributed)} contributed · ${esc(room)} room remaining</span></div>`;
+      return `<div class="metric-row"><span><strong>${esc(account.accountType || account.name)}</strong><small>${esc(account.name)} · ${esc(displayName(account.owner))} · ${accountContributions.length + openingForAccount.length} contribution(s)</small></span><span class="amount">${cad(contributed)} contributed · ${esc(room)} room remaining</span></div>`;
     }).join("") || `<div class="empty-state">Add investment accounts from Balance Sheet.</div>`}</div>`) }
-    ${sectionCard("Contribution history","Each contribution is also a transfer in the Smart Ledger and counts toward Budgeting → Savings & Investments.",`<div class="table-wrap"><table class="mobile-table">${tableHeader(["Date","Account","Owner","Amount"])}<tbody>${contributionRows || `<tr><td colspan="4" class="empty-state">No investment contributions recorded.</td></tr>`}</tbody></table></div>`)}`;
+    ${sectionCard("Contribution history","Regular contributions are transfers in Smart Ledger; opening amounts are history only. Both appear in contributed totals.",`<div class="table-wrap"><table class="mobile-table">${tableHeader(["Date","Account","Owner","Amount"])}<tbody>${contributionRows || `<tr><td colspan="4" class="empty-state">No investment contributions recorded.</td></tr>`}</tbody></table></div>`)}`;
 }
 const categoryPlanDefaults = [
   { id: "Housing", share: "Needs", weight: 3500 },
@@ -974,9 +951,13 @@ function categoryGroup(category, merchant, classification) {
   return HouseholdMath.budgetCategoryFor(category, merchant, classification);
 }
 function categoryPlanModel() {
-  const m = metrics();
-  const incomeCents = toCents(m.income);
-  const payShares = allocatePayCents(incomeCents);
+  const payShares = Object.fromEntries(PAY_ALLOCATION_FIELDS.map(([key])=>[key,0]));
+  for(const transaction of state.transactions.filter((item)=>item.status==="Actual"&&item.type==="income"&&relevantOwner(item.owner)>0)){
+    const allocation=transaction.payAllocationCents||allocatePayCents(amountCents(transaction,"amount"));
+    for(const [key] of PAY_ALLOCATION_FIELDS){
+      payShares[key]+=HouseholdMath.shareCents(Number(allocation[key]||0),transaction.owner,view,jointShare);
+    }
+  }
   const shareDollars = {
     Needs: payShares.Needs,
     Wants: payShares.Wants,
@@ -1151,12 +1132,23 @@ function modalMarkup() {
     const cashAccounts=state.accounts.filter((account)=>account.kind==="cash"&&!account.closed);
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Investment contribution</div><h2>Add contribution</h2><p class="subtitle">This creates one transfer record shared with Smart Ledger and Budgeting.</p></div><button class="modal-close" data-action="modal-close">×</button></div><form id="investmentContributionForm"><div class="form-row"><label>Investment account</label><select class="select" name="investmentAccountId" required>${investmentAccounts.map((account)=>`<option value="${esc(account.id)}">${esc(account.accountType||account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div><div class="form-row"><label>Paid from</label><select class="select" name="cashAccountId" required>${cashAccounts.map((account)=>`<option value="${esc(account.id)}">${esc(account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div><div class="grid two-col"><div class="form-row"><label>Amount (CAD)</label><input class="input" name="amount" type="number" min="0.01" step="0.01" required></div><div class="form-row"><label>Date</label><input class="input" name="date" type="date" value="${householdDate()}" required></div></div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save contribution</button></div></form></section></div>`;
   }
+  if (modal === "opening-contribution") {
+    const investmentAccounts=state.accounts.filter((account)=>account.kind==="investment"&&!account.closed);
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Investment history</div><h2>Record an already contributed amount</h2><p class="subtitle">Adds to contribution history only; no account balance or cash account changes.</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><form id="openingInvestmentContributionForm"><div class="form-row"><label>Investment account</label><select class="select" name="investmentAccountId" required>${investmentAccounts.map((account)=>`<option value="${esc(account.id)}">${esc(account.accountType||account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div><div class="grid two-col"><div class="form-row"><label>Amount already contributed (CAD)</label><input class="input" name="amount" type="number" min="0.01" step="0.01" required></div><div class="form-row"><label>Date (optional)</label><input class="input" name="date" type="date"></div></div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Record opening amount</button></div></form></section></div>`;
+  }
+  if (modal === "card-credit") {
+    const debts=state.accounts.filter((account)=>account.kind==="liability"&&!account.closed);
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Debt adjustment</div><h2>Record a card credit</h2><p class="subtitle">A statement credit reduces the selected debt; it is not income or spending.</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><form id="cardCreditForm"><div class="form-row"><label>Card or debt account</label><select class="select" name="debtAccountId" required>${debts.map((account)=>`<option value="${esc(account.id)}">${esc(account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div><div class="grid two-col"><div class="form-row"><label>Date</label><input class="input" name="date" type="date" required value="${householdDate()}"></div><div class="form-row"><label>Amount (CAD)</label><input class="input" name="amount" type="number" min="0.01" step="0.01" required></div></div><div class="form-row"><label>Description (optional)</label><input class="input" name="merchant" maxlength="100" value="Card cashback"></div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save card credit</button></div></form></section></div>`;
+  }
   if (modal === "transaction" || modal?.type === "transaction") {
     const transaction=modal.type==="transaction"?state.transactions.find(item=>item.id===modal.id):null;
     const today=householdDate();
     const categories=["Groceries","Housing & Utilities","Transit & Fuel","Childcare","Medical","Dining","Shopping","Subscriptions","Salary","Debt repayment","Other"];
     const typeOptions=transaction?`<option value="expense" ${transaction.type==="expense"?"selected":""}>Spending</option><option value="income" ${transaction.type==="income"?"selected":""}>Income</option><option value="debt" ${transaction.category==="Debt repayment"?"selected":""}>Debt payment</option>`:`<option value="income">Income</option><option value="debt">Debt payment</option>`;
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Manual ledger entry</div><h2>${transaction?"Edit":"Add"} ${transaction?"ledger entry":"income or debt payment"}</h2><p class="subtitle" style="margin-top:6px">Expenses are added with item details and receipt proof. A repayment reduces cash and the selected debt.</p></div><button class="modal-close" data-action="modal-close">×</button></div><form id="transactionForm"><input type="hidden" name="id" value="${esc(transaction?.id||"")}"><div class="form-row"><label>Description or merchant</label><input class="input" name="merchant" required maxlength="100" placeholder="e.g. Paycheque" value="${esc(transaction?.merchant||"")}"></div><div class="grid two-col"><div class="form-row"><label>Entry type</label><select class="select" name="type">${typeOptions}</select></div><div class="form-row"><label>Amount (CAD)</label><input class="input" name="amount" type="number" min="0.01" step="0.01" required value="${transaction?.amount??""}"></div></div><div class="grid two-col"><div class="form-row"><label>Budget category</label><select class="select" name="category">${categories.map(category=>`<option ${category===(transaction?.category||"Groceries")?"selected":""}>${category}</option>`).join("")}</select></div><div class="form-row"><label>Date</label><input class="input" name="date" type="date" value="${esc(transaction?.date||today)}" required></div></div><div class="form-row"><label>Account (cash source for debt payment)</label><select class="select" name="accountId">${state.accounts.filter(account=>account.kind==="cash").map(account=>`<option value="${esc(account.id)}" ${account.name===transaction?.account&&account.owner===transaction?.owner?"selected":""}>${esc(account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div><div class="form-row" id="debtTargetWrap" ${transaction?.category==="Debt repayment"?"":"hidden"}><label>Debt being paid</label><select class="select" name="debtAccountId">${state.accounts.filter(account=>account.kind==="liability").map(account=>`<option value="${esc(account.id)}" ${account.id===transaction?.debtAccountId?"selected":""}>${esc(account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div><div class="notice">For future bills or paydays, use Cash flow → Add recurring item. Debt payments are transfers, not extra spending.</div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save entry</button></div></form></section></div>`;
+    const currentAllocation=transaction?.payAllocationCents||allocatePayCents(toCents(transaction?.amount||0));
+    const splitMode=transaction?.type==="income"&&transaction.payAllocationCents?"custom":"usual";
+    const splitControls=`<div class="form-row" id="incomeSplitWrap" ${transaction&&transaction.type!=="income"?"hidden":""}><label>Income split</label><select class="select" name="incomeSplitMode"><option value="usual" ${splitMode==="usual"?"selected":""}>Usual split (current budget targets)</option><option value="savings">All to savings</option><option value="custom" ${splitMode==="custom"?"selected":""}>Custom</option></select><div id="customIncomeSplitWrap" ${splitMode==="custom"?"":"hidden"} class="grid two-col">${PAY_ALLOCATION_FIELDS.map(([key,label,field])=>`<label class="form-row">${esc(label)} (CAD)<input class="input" name="${field}" type="number" min="0" step="0.01" value="${fromCents(Number(currentAllocation[key]||0)).toFixed(2)}"></label>`).join("")}</div></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Manual ledger entry</div><h2>${transaction?"Edit":"Add"} ${transaction?"ledger entry":"income or debt payment"}</h2><p class="subtitle" style="margin-top:6px">Expenses are added with item details and receipt proof. A repayment reduces cash and the selected debt.</p></div><button class="modal-close" data-action="modal-close">×</button></div><form id="transactionForm"><input type="hidden" name="id" value="${esc(transaction?.id||"")}"><div class="form-row"><label>Description or merchant</label><input class="input" name="merchant" required maxlength="100" placeholder="e.g. Paycheque" value="${esc(transaction?.merchant||"")}"></div><div class="grid two-col"><div class="form-row"><label>Entry type</label><select class="select" name="type">${typeOptions}</select></div><div class="form-row"><label>Amount (CAD)</label><input class="input" name="amount" type="number" min="0.01" step="0.01" required value="${transaction?.amount??""}"></div></div><div class="grid two-col"><div class="form-row"><label>Budget category</label><select class="select" name="category">${categories.map(category=>`<option ${category===(transaction?.category||"Groceries")?"selected":""}>${category}</option>`).join("")}</select></div><div class="form-row"><label>Date</label><input class="input" name="date" type="date" value="${esc(transaction?.date||today)}" required></div></div><div class="form-row"><label id="transactionAccountLabel">Account</label><select class="select" name="accountId" required>${state.accounts.filter(account=>account.kind==="cash").map(account=>`<option value="${esc(account.id)}" ${account.name===transaction?.account&&account.owner===transaction?.owner?"selected":""}>${esc(account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div><div class="form-row" id="debtTargetWrap" ${transaction?.category==="Debt repayment"?"":"hidden"}><label>Debt being paid</label><select class="select" name="debtAccountId">${state.accounts.filter(account=>account.kind==="liability").map(account=>`<option value="${esc(account.id)}" ${account.id===transaction?.debtAccountId?"selected":""}>${esc(account.name)} · ${esc(displayName(account.owner))}</option>`).join("")}</select></div>${splitControls}<div class="notice">For future bills or paydays, use Cash flow → Add recurring item. Debt payments are transfers, not extra spending.</div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Save entry</button></div></form></section></div>`;
   }
   if (modal === "receipt-scan" || modal === "receipt-entry") {
     const accounts=state.accounts.filter((account)=>account.kind==="cash"||account.kind==="liability");
@@ -1168,28 +1160,20 @@ function modalMarkup() {
     const account=accounts.find((entry)=>entry.id===draft.accountId)||defaultAccount;
     const attachmentPreview=receiptAttachmentDraft?.type?.startsWith("image/")?`<img class="receipt-preview" src="${receiptAttachmentDraft.dataUrl}" alt="Original receipt photo preview">`:receiptAttachmentDraft?.type==="application/pdf"?`<div class="notice">PDF attached: ${esc(receiptAttachmentDraft.name)} · ${Math.ceil(receiptAttachmentDraft.bytes/1024)} KB</div>`:"";
     const status=receiptAttachmentDraft?.status||"Choose a receipt image for on-device OCR, or attach a PDF and enter items below.";
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal receipt-modal"><div class="modal-head"><div><div class="eyebrow">${modal==="receipt-scan"?"Receipt photo review":"Manual itemized expense"}</div><h2>${modal==="receipt-scan"?"Review receipt items":"Add an itemized expense"}</h2><p class="subtitle" style="margin-top:6px">Nothing is saved until you review the details and the cents match.</p></div><button class="modal-close" data-action="modal-close">×</button></div>${modal==="receipt-scan"?`<div class="drop-zone"><label for="receiptImage" class="button small">Take photo / choose image or PDF</label><input type="file" id="receiptImage" accept="image/*,application/pdf" capture="environment" hidden><div id="receiptOcrStatus" style="margin-top:9px">${esc(status)}</div>${attachmentPreview}</div>`:""}<form id="receiptForm"><div class="form-row" style="margin-top:15px"><label>Store or merchant</label><input id="receiptMerchant" class="input" maxlength="100" required value="${esc(draft.merchant)}"></div><div class="grid two-col"><div class="form-row"><label>Date</label><input id="receiptDate" class="input" type="date" required value="${esc(draft.date)}"></div><div class="form-row"><label>Payment account</label><select class="select" id="receiptAccount" required>${accounts.map((entry)=>`<option value="${esc(entry.id)}" ${entry.id===account?.id?"selected":""}>${esc(entry.name)} · ${esc(displayName(entry.owner))} · ${entry.kind==="liability"?"Credit card":"Cash"}</option>`).join("")}</select></div></div><div class="form-row"><label>Receipt total (CAD)</label><input id="receiptTotal" class="input" type="number" min="0.01" step="0.01" required value="${fromCents(initialTotal).toFixed(2)}"></div><div class="receipt-items-head"><strong>Line items · category and need/want mark</strong><button class="button small" type="button" data-action="receipt-add-item">+ Add item</button></div><div class="receipt-item-labels"><span>Item</span><span>Qty</span><span>Price each</span><span>Line total</span><span>Category</span><span>Need / want</span><span></span></div><div id="receiptItems">${draft.items.map((item,index)=>{const suggestion=suggestMark(draft.merchant,item.name,item.category);return `<div class="receipt-item-row"><input class="input receipt-item-name" aria-label="Item name" maxlength="120" required value="${esc(item.name)}" placeholder="Item"><input class="input receipt-item-quantity" aria-label="Quantity" type="number" min="1" max="999" step="1" required value="${Number(item.quantity||1)}" placeholder="Qty"><input class="input receipt-item-price" aria-label="Price per item" type="number" min="0" step="0.01" required value="${fromCents(Number(item.unitPriceCents??item.amountCents??0)).toFixed(2)}" placeholder="Price each"><output class="receipt-line-total">${cad(fromCents(Number(item.lineTotalCents??item.amountCents??0)))}</output><select class="select receipt-item-category" aria-label="Item category">${categories.map((category)=>`<option value="${category}" ${category===(item.category||suggestion.category)?"selected":""}>${categoryLabel(category)}</option>`).join("")}</select><select class="select receipt-item-classification" aria-label="Need or want mark"><option ${item.classification==="Essentials"||(!item.classification&&suggestion.classification==="Essentials")?"selected":""}>Essentials</option><option ${item.classification==="Wants"||(!item.classification&&suggestion.classification==="Wants")?"selected":""}>Wants</option></select><button class="button small" type="button" data-remove-receipt-item="${index}" aria-label="Remove item">×</button><small class="classification-suggestion">Suggestion: ${esc(item.classificationSource||suggestion.source)} · ${esc(item.classificationConfidence||suggestion.confidence)}</small></div>`;}).join("")||`<p class="muted" id="receiptEmpty">Add at least one line item.</p>`}</div><div class="receipt-total-check"><span>Items total: <strong id="receiptItemsTotal">${cad(fromCents(itemTotal))}</strong></span><span id="receiptDifference" role="status">Difference: ${cad(fromCents(initialTotal-itemTotal))}</span></div><div id="receiptValidation" class="notice ${initialTotal===itemTotal?"":"receipt-mismatch"}" role="alert">${initialTotal===itemTotal?"Item total and receipt total agree.":`Items are short by ${cad(fromCents(initialTotal-itemTotal))}. Saving is blocked until they agree.`}</div><div class="notice" style="margin-top:12px">Original photos and PDFs up to 1.5 MB are saved with the expense and can be reopened later. Photos are read on this device. Line totals use whole cents, and amount differences are never adjusted automatically.</div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary" type="submit">Save expense</button></div></form></section></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal receipt-modal"><div class="modal-head"><div><div class="eyebrow">${modal==="receipt-scan"?"Receipt photo review":"Manual itemized expense"}</div><h2>${modal==="receipt-scan"?"Review receipt items":"Add an itemized expense"}</h2><p class="subtitle" style="margin-top:6px">Nothing is saved until you review the details and the cents match.</p></div><button class="modal-close" data-action="modal-close">×</button></div>${modal==="receipt-scan"?`<div class="drop-zone"><label for="receiptImage" class="button small">Take photo / choose image or PDF</label><input type="file" id="receiptImage" accept="image/*,application/pdf" capture="environment" hidden><div id="receiptOcrStatus" style="margin-top:9px">${esc(status)}</div>${attachmentPreview}</div>`:""}<form id="receiptForm"><div class="form-row" style="margin-top:15px"><label>Store or merchant</label><input id="receiptMerchant" class="input" maxlength="100" required value="${esc(draft.merchant)}"></div><div class="grid two-col"><div class="form-row"><label>Date</label><input id="receiptDate" class="input" type="date" required value="${esc(draft.date)}"></div><div class="form-row"><label>Payment account</label><select class="select" id="receiptAccount" required>${accounts.map((entry)=>`<option value="${esc(entry.id)}" ${entry.id===account?.id?"selected":""}>${esc(entry.name)} · ${esc(displayName(entry.owner))} · ${entry.kind==="liability"?"Credit card":"Cash"}</option>`).join("")}</select></div></div><div class="form-row"><label>Receipt total (CAD)</label><input id="receiptTotal" class="input" type="number" min="0.01" step="0.01" required value="${fromCents(initialTotal).toFixed(2)}"></div><div class="receipt-items-head"><strong>Line items · category and need/want mark</strong><button class="button small" type="button" data-action="receipt-add-item">+ Add item</button></div><div class="form-row"><label for="receiptApplyCategory">Apply category to all lines</label><select class="select" id="receiptApplyCategory"><option value="">Choose a category</option>${categories.map((category)=>`<option value="${esc(category)}">${categoryLabel(category)}</option>`).join("")}</select></div><div class="receipt-item-labels"><span>Item</span><span>Qty</span><span>Price each</span><span>Line total</span><span>Category</span><span>Need / want</span><span></span></div><div id="receiptItems">${draft.items.map((item,index)=>{const suggestion=suggestMark(draft.merchant,item.name,item.category);return `<div class="receipt-item-row"><input class="input receipt-item-name" aria-label="Item name" maxlength="120" required value="${esc(item.name)}" placeholder="Item"><input class="input receipt-item-quantity" aria-label="Quantity" type="number" min="1" max="999" step="1" required value="${Number(item.quantity||1)}" placeholder="Qty"><input class="input receipt-item-price" aria-label="Price per item" type="number" min="0" step="0.01" required value="${fromCents(Number(item.unitPriceCents??item.amountCents??0)).toFixed(2)}" placeholder="Price each"><output class="receipt-line-total">${cad(fromCents(Number(item.lineTotalCents??item.amountCents??0)))}</output><select class="select receipt-item-category" aria-label="Item category">${categories.map((category)=>`<option value="${category}" ${category===(item.category||suggestion.category)?"selected":""}>${categoryLabel(category)}</option>`).join("")}</select><select class="select receipt-item-classification" aria-label="Need or want mark"><option ${item.classification==="Essentials"||(!item.classification&&suggestion.classification==="Essentials")?"selected":""}>Essentials</option><option ${item.classification==="Wants"||(!item.classification&&suggestion.classification==="Wants")?"selected":""}>Wants</option></select><button class="button small" type="button" data-remove-receipt-item="${index}" aria-label="Remove item">×</button><small class="classification-suggestion">Suggestion: ${esc(item.classificationSource||suggestion.source)} · ${esc(item.classificationConfidence||suggestion.confidence)}</small></div>`;}).join("")||`<p class="muted" id="receiptEmpty">Add at least one line item.</p>`}</div><div class="receipt-total-check"><span>Items total: <strong id="receiptItemsTotal">${cad(fromCents(itemTotal))}</strong></span><span id="receiptDifference" role="status">Difference: ${cad(fromCents(initialTotal-itemTotal))}</span></div><div id="receiptValidation" class="notice ${initialTotal===itemTotal?"":"receipt-mismatch"}" role="alert">${initialTotal===itemTotal?"Item total and receipt total agree.":`Items are short by ${cad(fromCents(initialTotal-itemTotal))}. Saving is blocked until they agree.`}</div><div class="notice" style="margin-top:12px">Original photos and PDFs up to 1.5 MB are saved with the expense and can be reopened later. Photos are read on this device. Line totals use whole cents, and amount differences are never adjusted automatically.</div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary" type="submit">Save expense</button></div></form></section></div>`;
   }
   if (modal && modal.type === "receipt-view") {
     const receipt=(state.groceryReceipts||[]).find((item)=>item.id===modal.id);
     if(!receipt)return "";
     const receiptCents=Number(receipt.receiptTotalCents??receipt.expenseTotalCents??0);
-    const bankChoices = receipt.matchedTransactionId ? "" : `<div class="notice">Link a bank record yourself if the amount, date, or store does not match a suggestion. Linking a different amount flags Needs review and does not change either number.</div>${unmatchedBankTransactions().map((transaction)=>{
-      const bankCents=amountCents(transaction,"amount");
-      const gap=bankCents-receiptCents;
-      return `<article class="receipt-card"><div class="receipt-card-head"><strong>${esc(transaction.merchant)}</strong><span>${dateLabel(transaction.date)} · ${cad(fromCents(bankCents))}</span></div><p class="muted">${gap===0?"Same amount as this receipt.":`Bank amount differs by ${cad(fromCents(Math.abs(gap)))}.`}</p><button type="button" class="button small" data-action="receipt-confirm" data-receipt-id="${esc(receipt.id)}" data-transaction-id="${esc(transaction.id)}">Link this bank record</button></article>`;
-    }).join("")||`<p class="muted">No unmatched imported bank expense is available to link.</p>`}`;
+    const matched=receipt.matched===true;
     const removeActions = modal.confirmDelete
       ? `<div class="notice receipt-mismatch" role="alert">Remove this expense, its line items, and its saved proof? Account totals will be recalculated. This cannot be undone from this screen.</div><div class="modal-actions"><button type="button" class="button" data-action="receipt-delete-cancel">Keep expense</button><button type="button" class="button primary" data-action="receipt-delete" data-receipt-id="${esc(receipt.id)}">Yes, remove expense & proof</button></div>`
       : `<div class="modal-actions"><button type="button" class="button" data-action="receipt-delete-ask" data-receipt-id="${esc(receipt.id)}">Remove expense & proof</button><button type="button" class="button primary" data-action="modal-close">Done</button></div>`;
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal receipt-modal"><div class="modal-head"><div><div class="eyebrow">Saved expense proof</div><h2>${esc(receipt.merchant)}</h2><p class="subtitle">${dateLabel(receipt.date)} · ${esc(displayName(receipt.owner||"Household"))}</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><ul class="receipt-item-list">${(receipt.items||[]).map((item,index)=>`<li class="flag-card"><span>${esc(item.name)} · ${Number(item.quantity||1)} × ${cad(fromCents(Number(item.unitPriceCents??receiptItemCents(item))))} · ${esc(item.category||item.bucket||"Uncategorized")}</span><strong>${cad(fromCents(receiptItemCents(item)))}</strong><button type="button" class="button small" data-action="return-task-create" data-transaction-id="${esc(receipt.expenseTransactionId)}" data-item-index="${index}">Consider return</button></li>`).join("")}</ul>${agreementMarkup(receipt)}${receipt.hasAttachment?`<a class="button" href="/api/receipts/${encodeURIComponent(receipt.id)}/file" target="_blank" rel="noopener">Open original ${receipt.attachmentType==="application/pdf"?"PDF":"photo"}</a>`:""}${bankChoices}${removeActions}</section></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal receipt-modal"><div class="modal-head"><div><div class="eyebrow">Saved expense proof</div><h2>${esc(receipt.merchant)}</h2><p class="subtitle">${dateLabel(receipt.date)} · ${esc(displayName(receipt.owner||"Household"))}</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><div class="receipt-card-actions"><strong>${matched?"Matched to bank file":"Not matched yet"}</strong><button type="button" class="button small" data-action="receipt-match-toggle" data-receipt-id="${esc(receipt.id)}" data-matched="${matched?"true":"false"}">${matched?"Mark not matched":"Mark matched"}</button></div><ul class="receipt-item-list">${(receipt.items||[]).map((item,index)=>`<li class="flag-card"><span>${esc(item.name)} · ${Number(item.quantity||1)} × ${cad(fromCents(Number(item.unitPriceCents??receiptItemCents(item))))} · ${esc(item.category||item.bucket||"Uncategorized")}</span><strong>${cad(fromCents(receiptItemCents(item)))}</strong><button type="button" class="button small" data-action="return-task-create" data-transaction-id="${esc(receipt.expenseTransactionId)}" data-item-index="${index}">Consider return</button></li>`).join("")}</ul>${agreementMarkup(receipt)}${receipt.hasAttachment?`<a class="button" href="/api/receipts/${encodeURIComponent(receipt.id)}/file" target="_blank" rel="noopener">Open original ${receipt.attachmentType==="application/pdf"?"PDF":"photo"}</a>`:""}${removeActions}</section></div>`;
   }
   if (modal === "import") {
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Canadian bank statements</div><h2>Import a CSV statement</h2><p class="subtitle" style="margin-top:6px">RBC, TD, CIBC, BMO, Scotiabank, Tangerine, EQ Bank and standard CSV formats.</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><div class="form-row"><label for="csvOwner">Account owner</label><select class="select" id="csvOwner" style="width:100%"><option>Partner A</option><option>Partner B</option><option>Joint</option></select></div><div class="grid two-col"><div class="form-row"><label for="csvKind">Account type</label><select class="select" id="csvKind" style="width:100%"><option value="cash">Chequing / savings</option><option value="liability">Credit card</option></select></div><div class="form-row"><label for="csvAccount">Account name</label><input class="input" id="csvAccount" style="width:100%" value="Imported chequing"></div></div><div class="form-row"><label for="csvLast4">Last 4 digits (for duplicate protection)</label><input class="input" id="csvLast4" maxlength="4" value="0000" style="width:100%"></div><div class="drop-zone" id="dropZone"><strong>Drop your CSV statement here</strong>or <label class="button small" for="csvFile">choose a file</label><input type="file" id="csvFile" accept=".csv,text/csv" hidden><div id="fileName" style="margin-top:8px">Your statement is processed by this server.</div></div><div class="notice" style="margin-top:14px">After import, the next step lists saved receipts that match a new row on amount, date, and store. Nothing is linked until you press Confirm.</div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button type="button" class="button primary" id="importButton">Import transactions</button></div></section></div>`;
-  }
-  if (modal && modal.type === "import-matches") {
-    const suggestions = receiptSuggestions();
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Import step 2</div><h2>Suggested receipt matches</h2><p class="subtitle" style="margin-top:6px">${esc(modal.summary || "Review matches before anything is linked.")}</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div>${suggestions.length ? suggestions.map(suggestionCard).join("") : `<div class="empty-state">No saved receipt matched an unmatched imported row on amount, date, and store. Nothing was linked.</div>`}<div class="modal-actions"><button type="button" class="button primary" data-action="modal-close">Done</button></div></section></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Canadian bank statements</div><h2>Import a CSV statement</h2><p class="subtitle" style="margin-top:6px">RBC, TD, CIBC, BMO, Scotiabank, Tangerine, EQ Bank and standard CSV formats.</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><div class="form-row"><label for="csvOwner">Account owner</label><select class="select" id="csvOwner" style="width:100%"><option>Partner A</option><option>Partner B</option><option>Joint</option></select></div><div class="grid two-col"><div class="form-row"><label for="csvKind">Account type</label><select class="select" id="csvKind" style="width:100%"><option value="cash">Chequing / savings</option><option value="liability">Credit card</option></select></div><div class="form-row"><label for="csvAccount">Account name</label><input class="input" id="csvAccount" style="width:100%" value="Imported chequing"></div></div><div class="form-row"><label for="csvLast4">Last 4 digits (for duplicate protection)</label><input class="input" id="csvLast4" maxlength="4" value="0000" style="width:100%"></div><div class="drop-zone" id="dropZone"><strong>Drop your CSV statement here</strong>or <label class="button small" for="csvFile">choose a file</label><input type="file" id="csvFile" accept=".csv,text/csv" hidden><div id="fileName" style="margin-top:8px">Your statement is processed by this server.</div></div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button type="button" class="button primary" id="importButton">Import transactions</button></div></section></div>`;
   }
   if (modal === "connect") {
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Secure connection</div><h2>Connect a financial account</h2><p class="subtitle" style="margin-top:6px">Read-only data connections for your household workspace.</p></div><button class="modal-close" data-action="modal-close">×</button></div>${plaidConfigured ? `<div class="notice">Plaid is configured. Credentials and access tokens stay on the backend.</div><div class="form-row" style="margin-top:16px"><label>Connection environment</label><select class="select" style="width:100%" id="plaidEnvironment"><option>Sandbox</option><option>Limited Production</option></select></div><button class="button primary" style="width:100%" data-action="plaid-connect">Connect with Plaid</button><div id="plaidResult" class="muted" style="font-size:11px;margin-top:10px"></div>` : `<div class="notice warning">${plaidUnavailable ? "Plaid linking is not set up yet." : "Bank sync not connected. Plaid is not configured on this server (missing PLAID_CLIENT_ID or PLAID_SECRET)."} Use the CSV importer to bring in a statement instead.</div><button class="button primary" style="width:100%;margin-top:14px" data-modal="import">Import a CSV statement</button>`}<hr style="border:0;border-top:1px solid var(--line);margin:18px 0"><div class="account-head"><div><div class="account-name">Joint account duplicate shield</div><div class="account-sub">Mute duplicate account feeds when already linked by your partner.</div></div><button class="button small" data-action="toggle-muted">Mark as muted</button></div><div class="modal-actions"><button class="button" data-action="modal-close">Done</button></div></section></div>`;
@@ -1294,10 +1278,19 @@ function showToast(message) {
   document.querySelectorAll(".toast").forEach((toast)=>toast.remove());
   const toast = document.createElement("div");
   toast.className = "toast";
-  toast.textContent = message;
+  toast.setAttribute("role", "status");
+  const text = document.createElement("span");
+  text.textContent = message;
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.className = "toast-dismiss";
+  dismiss.setAttribute("aria-label", "Dismiss message");
+  dismiss.textContent = "×";
+  dismiss.addEventListener("click", () => toast.remove());
+  toast.append(text, dismiss);
   document.body.append(toast);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(()=>toast.remove(), 3300);
+  toastTimer = setTimeout(()=>toast.remove(), 10000);
 }
 function bindGlobalEvents() {
   app.querySelectorAll(".sidebar [data-screen]").forEach((button)=>button.addEventListener("click",()=>{
@@ -1356,16 +1349,6 @@ function bindPageEvents() {
   page.querySelectorAll("[data-edit-transaction]").forEach((button)=>button.addEventListener("click",()=>{modal={type:"transaction",id:button.dataset.editTransaction};render();bindModalEvents();}));
   page.querySelectorAll("[data-edit-transfer]").forEach((button)=>button.addEventListener("click",()=>{modal={type:"manual-transfer",id:button.dataset.editTransfer};render();}));
   page.querySelectorAll("[data-view-receipt]").forEach((button)=>button.addEventListener("click",()=>{modal={type:"receipt-view",id:button.dataset.viewReceipt};render();bindModalEvents();}));
-  page.querySelectorAll("[data-confirm-receipt]").forEach((button)=>button.addEventListener("click",async()=>{
-    const response=await fetch(`/api/receipts/${encodeURIComponent(button.dataset.confirmReceipt)}`,{
-      method:"PATCH",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({confirm:true,transactionId:button.dataset.matchTransaction})
-    });
-    const result=await response.json();
-    if(!response.ok){showToast(result.error||"Could not confirm this receipt match.");return;}
-    await loadState();
-    showToast(result.receipt.matchStatus==="matched"?"Receipt, ledger, and bank totals agree to the cent.":"Match saved as needs review. The amount difference is shown.");
-  }));
   page.querySelectorAll("[data-modal]").forEach((button)=>button.addEventListener("click",()=>{
     modal=button.dataset.modal;
     if(modal==="import")window.selectedCsv=null;
@@ -1443,6 +1426,11 @@ async function handleAction(event) {
     if (!response.ok) { showToast(result.error || "Could not update flag."); return; }
     state = result.state; render(); showToast("Flag updated."); return;
   }
+  if (action === "history-show-more") {
+    classificationHistoryLimit += 50;
+    render();
+    return;
+  }
   if (action === "investment-setup") {
     modal = { type:"account", accountType:event.currentTarget.dataset.type }; render(); return;
   }
@@ -1475,6 +1463,8 @@ async function handleAction(event) {
   if (action === "account-add") {modal={type:"account"};render();bindModalEvents();}
   if (action === "transaction-add") {modal="transaction";render();bindModalEvents();}
   if (action === "contribution-add") {modal="contribution";render();bindModalEvents();return;}
+  if (action === "opening-contribution-add") {modal="opening-contribution";render();bindModalEvents();return;}
+  if (action === "card-credit-add") {modal="card-credit";render();bindModalEvents();return;}
   if (action === "receipt-scan" || action === "receipt-manual") {
     const accounts=state.accounts.filter((account)=>account.kind==="cash"||account.kind==="liability");
     const defaultAccount=accounts.find((account)=>account.owner===signedInUser&&account.kind==="cash")||accounts[0];
@@ -1515,16 +1505,10 @@ async function handleAction(event) {
     modal="";await loadState();showToast("Receipt expense, line items, and proof removed. Totals were recalculated.");
     return;
   }
-  if (action === "receipt-confirm") {
+  if (action === "receipt-match-toggle") {
     event.preventDefault();
     event.stopPropagation();
-    await confirmReceiptMatch(event.currentTarget.dataset.receiptId, event.currentTarget.dataset.transactionId);
-    return;
-  }
-  if (action === "receipt-reject") {
-    event.preventDefault();
-    event.stopPropagation();
-    await rejectReceiptMatch(event.currentTarget.dataset.receiptId, event.currentTarget.dataset.transactionId);
+    await toggleReceiptMatched(event.currentTarget.dataset.receiptId, event.currentTarget.dataset.matched !== "true");
     return;
   }
   if (action === "import-delete") {
@@ -1775,6 +1759,8 @@ function bindModalEvents() {
     if (modal?.type === "manual-transfer" && !modal.id) addAccountantOwnerChoice(app.querySelector("#manualTransferForm"), ["select[name='sourceAccountId']"]);
     if (modal === "receipt-entry" || modal === "receipt-scan") addAccountantOwnerChoice(app.querySelector("#receiptForm"), ["#receiptAccount"], receiptDraft?.owner);
     if (modal === "contribution") addAccountantOwnerChoice(app.querySelector("#investmentContributionForm"), ["select[name='investmentAccountId']", "select[name='cashAccountId']"]);
+    if (modal === "opening-contribution") addAccountantOwnerChoice(app.querySelector("#openingInvestmentContributionForm"), ["select[name='investmentAccountId']"]);
+    if (modal === "card-credit") addAccountantOwnerChoice(app.querySelector("#cardCreditForm"), ["select[name='debtAccountId']"]);
   }
   app.querySelector("#profileNamesForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1916,6 +1902,8 @@ function bindModalEvents() {
   });
   app.querySelector("#accountForm")?.addEventListener("submit",saveAccount);
   app.querySelector("#investmentContributionForm")?.addEventListener("submit",saveInvestmentContribution);
+  app.querySelector("#openingInvestmentContributionForm")?.addEventListener("submit",saveOpeningInvestmentContribution);
+  app.querySelector("#cardCreditForm")?.addEventListener("submit",saveCardCredit);
   manualTransactionForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (manualTransactionSaveInProgress) return;
@@ -1929,10 +1917,16 @@ function bindModalEvents() {
   const updateTransactionAccountLabel = () => {
     if (!manualTransactionForm) return;
     const type = manualTransactionForm.elements.namedItem("type").value;
-    manualTransactionForm.elements.namedItem("accountId").previousElementSibling.textContent =
+    app.querySelector("#transactionAccountLabel").textContent =
       type === "income" ? "Account receiving the income" : type === "debt" ? "Cash account paying the debt" : "Account";
+    app.querySelector("#incomeSplitWrap").hidden = type !== "income";
+    const splitMode = manualTransactionForm.elements.namedItem("incomeSplitMode");
+    app.querySelector("#customIncomeSplitWrap").hidden = splitMode?.value !== "custom";
   };
   updateTransactionAccountLabel();
+  app.querySelector("#transactionForm select[name='incomeSplitMode']")?.addEventListener("change", (event) => {
+    app.querySelector("#customIncomeSplitWrap").hidden = event.currentTarget.value !== "custom";
+  });
   app.querySelector("#transactionForm select[name='type']")?.addEventListener("change",event=>{
     if (event.target.value === "manual-transfer") { modal={type:"manual-transfer"}; render(); return; }
     const debtPayment=event.target.value==="debt";
@@ -2011,6 +2005,11 @@ function bindModalEvents() {
     });
     refreshReceiptOverrideWarning();
   }
+  app.querySelector("#receiptApplyCategory")?.addEventListener("change", (event) => {
+    if (!event.currentTarget.value) return;
+    app.querySelectorAll(".receipt-item-category").forEach((select) => { select.value = event.currentTarget.value; });
+    refreshReceiptOverrideWarning();
+  });
   app.querySelectorAll(".receipt-item-name").forEach((input)=>input.addEventListener("input",()=>{
     const row=input.closest(".receipt-item-row");
     if(row?.querySelector(".receipt-item-kind")?.value === "discount") return;
@@ -2041,10 +2040,11 @@ function bindModalEvents() {
   }));
 }
 function readReceiptDraft() {
-  const items=[...app.querySelectorAll(".receipt-item-row")].map((row)=>{
+  const items=[...app.querySelectorAll(".receipt-item-row")].map((row,index)=>{
     const quantity=Number(row.querySelector(".receipt-item-quantity").value);
     const unitPriceCents=toCents(row.querySelector(".receipt-item-price").value||0);
     return {
+      ...(receiptDraft?.items?.[index] || {}),
       name:row.querySelector(".receipt-item-name").value.trim(),
       quantity,
       unitPriceCents,
@@ -2058,6 +2058,7 @@ function readReceiptDraft() {
   });
   return {
     merchant:app.querySelector("#receiptMerchant")?.value||"",
+    ocrRawMerchant:receiptDraft?.ocrRawMerchant||"",
     date:app.querySelector("#receiptDate")?.value||"",
     accountId:app.querySelector("#receiptAccount")?.value||"",
     owner:app.querySelector("#recordOwner")?.value||"",
@@ -2102,41 +2103,71 @@ function refreshReceiptTotals() {
     ?"Item total and receipt total agree."
     :`Items ${difference>0?"are short":"exceed"} by ${cad(fromCents(Math.abs(difference)))}. Saving is blocked until they agree.`;
 }
-function parseReceiptText(text) {
+function receiptCorrectionKey(value) {
+  return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+function parseReceiptText(text, corrections = []) {
   const lines=String(text||"").split(/\r?\n/).map(line=>line.replace(/\s+/g," ").trim()).filter(Boolean);
   const datePattern=/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b|\b(\d{1,2})\s+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*\s+(20\d{2})\b/i;
+  const dateCandidates=[];
+  const anchors=[];
+  lines.forEach((line,index)=>{
+    if(/\b(?:TOTAL|BALANCE DUE|PAYMENT|VISA|MASTERCARD|DEBIT|CREDIT|APPROVED|CARD)\b/i.test(line))anchors.push(index);
+  });
   let date=householdDate();
-  let merchant="";
+  let rawMerchant="";
   let taxCents=0;
   let receiptTotalCents=null;
   const items=[];
-  for(const line of lines){
+  const parsedDate=(match)=>{
+    let parts;
+    if(match[1]) parts=[match[1],match[2],match[3]];
+    else if(match[4]){let year=Number(match[6]);if(year<100)year+=2000;parts=[year,match[4],match[5]];}
+    else {const months=["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];parts=[match[9],months.indexOf(match[8].toUpperCase())+1,match[7]];}
+    const candidate=`${String(parts[0]).padStart(4,"0")}-${String(parts[1]).padStart(2,"0")}-${String(parts[2]).padStart(2,"0")}`;
+    const [year,month,day]=candidate.split("-").map(Number);
+    const check=new Date(Date.UTC(year,month-1,day));
+    return check.getUTCFullYear()===year&&check.getUTCMonth()===month-1&&check.getUTCDate()===day?candidate:null;
+  };
+  for(const [index,line] of lines.entries()){
     const dateMatch=line.match(datePattern);
-    if(dateMatch){
-      let parts;
-      if(dateMatch[1]) parts=[dateMatch[1],dateMatch[2],dateMatch[3]];
-      else if(dateMatch[4]){let year=Number(dateMatch[6]);if(year<100)year+=2000;parts=[year,dateMatch[4],dateMatch[5]];}
-      else {const months=["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];parts=[dateMatch[9],months.indexOf(dateMatch[8].toUpperCase())+1,dateMatch[7]];}
-      const candidate=`${String(parts[0]).padStart(4,"0")}-${String(parts[1]).padStart(2,"0")}-${String(parts[2]).padStart(2,"0")}`;
-        const [candidateYear,candidateMonth,candidateDay]=candidate.split("-").map(Number);
-        const check=new Date(Date.UTC(candidateYear,candidateMonth-1,candidateDay));
-        if(check.getUTCFullYear()===candidateYear&&check.getUTCMonth()===candidateMonth-1&&check.getUTCDate()===candidateDay)date=candidate;
-    }
+    if(dateMatch){const candidate=parsedDate(dateMatch);if(candidate)dateCandidates.push({date:candidate,index,transactionDate:/\b(?:date|payment|transaction|sale)\b/i.test(line)});}
     const amountMatch=line.match(/(?:\$?\s*)(\d{1,5}[.,]\d{2})\s*(?:[A-Z])?$/i);
     const amountCents=amountMatch?toCents(amountMatch[1].replace(",", ".")):null;
     if(/\b(?:TOTAL|BALANCE DUE)\b/i.test(line)&&amountCents!==null){receiptTotalCents=amountCents;continue;}
     if(/\b(?:HST|GST|PST|TAX)\b/i.test(line)&&amountCents!==null){taxCents+=amountCents;continue;}
     if(/\b(?:SUBTOTAL|TOTAL|BALANCE DUE|CHANGE|CASH|DEBIT|CREDIT|VISA|MASTERCARD|APPROVED|SAVINGS|ITEMS SOLD)\b/i.test(line))continue;
-    if(!merchant&&/[A-Z]{3}/i.test(line)&&amountCents===null&&!dateMatch)merchant=line.slice(0,80);
+    const addressLike=/\b(?:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|suite|unit|mall|shopping centre|plaza)\b/i.test(line) ||
+      /^\d{2,}\s/.test(line) || /\b[A-Z]\d[A-Z]\s?\d[A-Z]\d\b/i.test(line);
+    if(!rawMerchant&&/[A-Z]{3}/i.test(line)&&amountCents===null&&!dateMatch&&!addressLike&&
+      !/\b(?:receipt|invoice|cashier|terminal|subtotal|total|thank you)\b/i.test(line))rawMerchant=line.slice(0,120);
     if(amountCents===null||amountCents<=0||!/[A-Z]/i.test(line))continue;
     const name=line.slice(0,amountMatch.index).replace(/^[\d\s.*#-]+/,"").replace(/\s+\d+\s*[xX]\s*$/,"").trim();
     if(name.length<2||/^(?:TOTAL|SUBTOTAL|TAX|HST|GST|PST)$/i.test(name))continue;
-    const category=/detergent|cleaner|disinfect|soap|paper towel|toilet paper/i.test(name)?"Housing & Utilities":"Groceries";
-    items.push({name:name.slice(0,100),quantity:1,unitPriceCents:amountCents,lineTotalCents:amountCents,category});
+    const category=/detergent|cleaner|disinfect|soap|paper towel|toilet paper|garbage bag/i.test(name)?"Housing & Utilities":
+      /\b(apple|banana|bread|milk|egg|cheese|meat|chicken|beef|produce|vegetable|fruit|grocery|snack|chip|cereal|coffee|tea|juice|water)\b/i.test(name)?"Groceries":
+      /\b(book|toy|shirt|shoe|clothing|gift|electronics|phone|notebook)\b/i.test(name)?"Shopping":
+      /\b(gas|fuel|transit|bus|parking)\b/i.test(name)?"Transit & Fuel":"Other";
+    items.push({name:name.slice(0,100),ocrRawName:name.slice(0,120),quantity:1,unitPriceCents:amountCents,lineTotalCents:amountCents,category,ocrSuggestedCategory:category});
   }
   if(taxCents>0)items.push({name:"Sales tax",quantity:1,unitPriceCents:taxCents,lineTotalCents:taxCents,category:items[0]?.category||"Groceries"});
+  const closestDate = dateCandidates.slice().sort((left,right)=>{
+    const distance=(candidate)=>anchors.length?Math.min(...anchors.map((anchor)=>Math.abs(candidate.index-anchor))):candidate.index;
+    return Number(right.transactionDate)-Number(left.transactionDate) || distance(left)-distance(right);
+  })[0];
+  if(closestDate)date=closestDate.date;
+  const merchantKey=receiptCorrectionKey(rawMerchant);
+  const merchantCorrection=corrections.find((rule)=>rule.kind==="merchant"&&receiptCorrectionKey(rule.rawText)===merchantKey);
+  const merchant=merchantCorrection?.correctedText||rawMerchant;
+  for(const item of items){
+    if(!item.ocrRawName)continue;
+    const categoryCorrection=corrections.find((rule)=>rule.kind==="category"&&
+      receiptCorrectionKey(rule.rawMerchant)===merchantKey&&receiptCorrectionKey(rule.rawText)===receiptCorrectionKey(item.ocrRawName));
+    if(categoryCorrection)item.category=categoryCorrection.correctedText;
+    item.ocrSuggestedCategory=item.category;
+  }
   const itemsTotalCents=items.reduce((sum,item)=>sum+item.lineTotalCents,0);
-  return {merchant,date,receiptTotalCents:receiptTotalCents??itemsTotalCents,items};
+  return {merchant,ocrRawMerchant:rawMerchant,date,receiptTotalCents:receiptTotalCents??itemsTotalCents,items};
 }
 async function scanReceiptImage(event) {
   const file=event.target.files?.[0];
@@ -2166,7 +2197,7 @@ async function scanReceiptImage(event) {
     const result=await window.Tesseract.recognize(file,"eng",{logger:message=>{
       if(message.status==="recognizing text")status.textContent=`Reading receipt… ${Math.round((message.progress||0)*100)}%`;
     }});
-    const parsed=parseReceiptText(result.data.text);
+    const parsed=parseReceiptText(result.data.text,state.receiptCorrections||[]);
     receiptDraft={...readReceiptDraft(),...parsed,accountId:app.querySelector("#receiptAccount")?.value||receiptDraft?.accountId||""};
     receiptTotalTouched=true;
     receiptAttachmentDraft.status=receiptDraft.items.length
@@ -2210,6 +2241,15 @@ async function saveReceipt() {
     owner:account.owner,
     receiptTotalCents:receipt.receiptTotalCents,
     items:receipt.items,
+    ocrCorrections:{
+      ...(receipt.ocrRawMerchant&&receiptCorrectionKey(receipt.ocrRawMerchant)!==receiptCorrectionKey(receipt.merchant)
+        ?{merchant:{rawText:receipt.ocrRawMerchant,correctedText:receipt.merchant}}:{}),
+      items:receipt.items.filter((item)=>item.ocrRawName&&item.category&&item.category!==item.ocrSuggestedCategory).map((item)=>({
+        rawText:item.ocrRawName,
+        correctedText:item.category,
+        rawMerchant:receipt.ocrRawMerchant
+      }))
+    },
     classificationOverrideConfirmed: Boolean(overrideWarning && !overrideWarning.hidden && app.querySelector("#receiptOverrideConfirmed").checked),
     ...(receiptAttachmentDraft?{attachment:{
       name:receiptAttachmentDraft.name,
@@ -2271,6 +2311,25 @@ async function saveManualTransaction(event) {
   const entryType=String(data.get("type"));
   const type=entryType==="debt"?"transfer":entryType;
   const category=entryType==="debt"?"Debt repayment":String(data.get("category"));
+  let payAllocationCents;
+  if(entryType==="income"){
+    const splitMode=String(data.get("incomeSplitMode")||"usual");
+    if(splitMode==="usual")payAllocationCents=allocatePayCents(toCents(amountValue));
+    else if(splitMode==="savings")payAllocationCents={Needs:0,Wants:0,"Debt Repayment":0,Savings:toCents(amountValue),Investments:0};
+    else if(splitMode==="custom"){
+      const inputs=PAY_ALLOCATION_FIELDS.map(([key,,field])=>[key,String(data.get(field)??"")]);
+      if(inputs.some(([,value])=>!value.trim()||!HouseholdMath.isNonNegativeDecimal(value,2))){
+        showToast("Enter five non-negative split amounts to the cent.");return;
+      }
+      const amounts=inputs.map(([key,value])=>[key,toCents(value)]);
+      if(amounts.reduce((sum,[,cents])=>sum+cents,0)!==toCents(amountValue)){
+        showToast(`Custom split amounts must add up to the income amount of ${cad(amountValue)}.`);return;
+      }
+      payAllocationCents=Object.fromEntries(amounts);
+    }else{
+      showToast("Choose a valid income split.");return;
+    }
+  }
   const debtAccount=entryType==="debt"?state.accounts.find(item=>item.id===data.get("debtAccountId")):null;
   if(!accountantOwnerMatches(event.currentTarget, [data.get("accountId"), ...(entryType==="debt"?[data.get("debtAccountId")]:[])]))return;
   if((entryType==="income"||entryType==="debt")&&account.kind!=="cash"){showToast("Choose a chequing or savings account for income and debt payments.");return;}
@@ -2296,7 +2355,11 @@ async function saveManualTransaction(event) {
   const finalSource=fromCents(toCents(sourceBase)+toCents(sourceEffect));
   const debtBase=debtAccount?subtractMoney(debtAccount.balance,oldDebtEffect):0;
   const finalDebt=entryType==="debt"?subtractMoney(debtBase,amountValue):debtBase;
-  if(finalSource<0||finalDebt<0){showToast(finalSource<0?"That would make the chequing balance negative. Update it or choose another account.":"The payment is larger than the debt balance.");return;}
+  if(finalSource<0||finalDebt<0){
+    if(finalSource<0)showToast(`This entry is ${cad(amountValue)}, but ${account.name} has ${cad(sourceBase)} available; it would be short by ${cad(Math.abs(finalSource))}. Update the balance or choose another account.`);
+    else showToast(`The payment is ${cad(amountValue)}, but ${debtAccount.name} owes ${cad(debtBase)}. The payment cannot exceed the debt balance.`);
+    return;
+  }
   if(previousAccount)previousAccount.balance=sourceBase;
   account.balance=finalSource;
   if(previousDebt)previousDebt.balance=debtBase;
@@ -2307,7 +2370,7 @@ async function saveManualTransaction(event) {
   if(account.kind==="liability"&&!account.startingBalance&&type==="expense")account.startingBalance=subtractMoney(account.balance,amountValue);
   const suggestion=suggestMark(String(data.get("merchant")).trim(),"",category);
   const classification=entryType==="expense"?String(data.get("classification")||existing?.classification||suggestion.classification||"Wants"):existing?.classification;
-  const updated={...(existing||{}),id:id||`manual-${Date.now()}`,date:String(data.get("date")),merchant:String(data.get("merchant")).trim(),amount:amountValue,category,type,owner:account.owner,account:account.name,status:"Actual",note:"Manual entry",manual:true,isPay:entryType==="income",...(entryType==="income"?{payAllocationCents:allocatePayCents(toCents(amountValue))}:{payAllocationCents:undefined}),...(entryType==="expense"?{classification,classificationSource:suggestion.source,classificationConfidence:suggestion.confidence,classificationConfirmed:existing?.classification===classification?existing.classificationConfirmed:false}:{}),...(entryType==="debt"?{debtAccountId:debtAccount.id,sourceAccountId:account.id}:{})};
+  const updated={...(existing||{}),id:id||`manual-${Date.now()}`,date:String(data.get("date")),merchant:String(data.get("merchant")).trim(),amount:amountValue,category,type,owner:account.owner,account:account.name,status:"Actual",note:"Manual entry",manual:true,isPay:entryType==="income",...(entryType==="income"?{payAllocationCents}:{payAllocationCents:undefined}),...(entryType==="expense"?{classification,classificationSource:suggestion.source,classificationConfidence:suggestion.confidence,classificationConfirmed:existing?.classification===classification?existing.classificationConfirmed:false}:{}),...(entryType==="debt"?{debtAccountId:debtAccount.id,sourceAccountId:account.id}:{})};
   if(existing)state.transactions[state.transactions.indexOf(existing)]=updated;else state.transactions.unshift(updated);
   if(!await persist({classificationChangeReason:"Updated in the manual ledger form"}))return;
   modal="";render();showToast("Ledger entry and account balance saved.");
@@ -2321,7 +2384,7 @@ async function saveInvestmentContribution(event) {
   const date=String(data.get("date")||"");
   if(!accountantOwnerMatches(event.currentTarget, [data.get("investmentAccountId"), data.get("cashAccountId")]))return;
   if(!investment||!cash||!Number.isSafeInteger(cents)||cents<=0||!date){showToast("Choose valid accounts, a positive amount, and a date.");return;}
-  if(toCents(cash.balance)<cents){showToast("The selected cash account does not have enough balance for this contribution.");return;}
+  if(toCents(cash.balance)<cents){showToast(`This contribution is ${cad(fromCents(cents))}, but ${cash.name} has ${cad(cash.balance)} available; it is short by ${cad(fromCents(cents-toCents(cash.balance)))}.`);return;}
   cash.balance=fromCents(toCents(cash.balance)-cents);
   investment.balance=fromCents(toCents(investment.balance)+cents);
   state.transactions.unshift({
@@ -2332,28 +2395,56 @@ async function saveInvestmentContribution(event) {
   });
   if(await persist()){modal="";render();showToast("Contribution recorded in the investment account, ledger, and budget.");}
 }
-async function confirmReceiptMatch(receiptId, transactionId) {
-  if(!receiptId||!transactionId){showToast("Choose a receipt and a bank row before confirming.");return;}
-  const response=await fetch(`/api/receipts/${encodeURIComponent(receiptId)}`,{
-    method:"PATCH",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({confirm:true,transactionId})
-  });
-  const result=await response.json();
-  if(!response.ok){showToast(result.error||"Could not confirm this receipt match.");return;}
-  await loadState();
-  const agreement=expenseAgreement(result.receipt.matchStatus? (state.groceryReceipts||[]).find((item)=>item.id===receiptId) || result.receipt : result.receipt);
-  showToast(agreement.status==="matched"?"Matched — all three totals agree.":`Needs review. ${agreement.lines.join(" ")}`);
+async function saveOpeningInvestmentContribution(event) {
+  event.preventDefault();
+  const form=event.currentTarget;
+  const data=new FormData(form);
+  const investment=state.accounts.find((account)=>account.id===data.get("investmentAccountId")&&account.kind==="investment"&&!account.closed);
+  const cents=toCents(data.get("amount"));
+  const date=String(data.get("date")||"");
+  if(!investment||!Number.isSafeInteger(cents)||cents<=0||!accountantOwnerMatches(form,[investment.id])){
+    showToast("Choose an investment account and enter a positive amount to the cent.");return;
+  }
+  const button=form.querySelector("button[type='submit']");
+  if(button.disabled)return;
+  button.disabled=true;
+  try{
+    const response=await fetch("/api/opening-investment-contributions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({accountId:investment.id,amountCents:cents,date})});
+    const result=await response.json();
+    if(!response.ok){showToast(result.error||"Could not record this opening contribution.");return;}
+    state=result.state;modal="";render();showToast("Opening contribution added to history; account balances were not changed.");
+  }catch(error){showToast(error.message||"Could not record this opening contribution.");}
+  finally{button.disabled=false;}
 }
-async function rejectReceiptMatch(receiptId, transactionId) {
-  if(!receiptId||!transactionId){showToast("Choose the suggestion to reject.");return;}
-  const response=await fetch(`/api/receipts/${encodeURIComponent(receiptId)}`,{
-    method:"PATCH",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({reject:true,transactionId})
-  });
-  const result=await response.json();
-  if(!response.ok){showToast(result.error||"Could not reject this suggestion.");return;}
-  await loadState();
-  showToast("Suggestion rejected. The receipt and the bank row were both kept.");
+async function saveCardCredit(event) {
+  event.preventDefault();
+  const form=event.currentTarget;
+  const data=new FormData(form);
+  const debt=state.accounts.find((account)=>account.id===data.get("debtAccountId")&&account.kind==="liability"&&!account.closed);
+  const cents=toCents(data.get("amount"));
+  if(!debt||!Number.isSafeInteger(cents)||cents<=0||!accountantOwnerMatches(form,[debt.id])){
+    showToast("Choose a debt account and enter a positive credit amount to the cent.");return;
+  }
+  const button=form.querySelector("button[type='submit']");
+  if(button.disabled)return;
+  button.disabled=true;
+  try{
+    const response=await fetch("/api/card-credits",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({debtAccountId:debt.id,amountCents:cents,date:data.get("date"),merchant:data.get("merchant")})});
+    const result=await response.json();
+    if(!response.ok){showToast(result.error||"Could not save this card credit.");return;}
+    state=result.state;modal="";render();showToast("Card credit recorded; the liability was reduced without changing income or spending.");
+  }catch(error){showToast(error.message||"Could not save this card credit.");}
+  finally{button.disabled=false;}
+}
+async function toggleReceiptMatched(receiptId, matched) {
+  if(!receiptId){showToast("Could not find this receipt proof record.");return;}
+  try{
+    const response=await fetch(`/api/receipts/${encodeURIComponent(receiptId)}/match-status`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({matched})});
+    const result=await response.json();
+    if(!response.ok){showToast(result.error||"Could not update receipt match status.");return;}
+    state=result.state;render();
+    showToast(matched?"Receipt marked matched to bank file.":"Receipt marked not matched.");
+  }catch(error){showToast(error.message||"Could not update receipt match status.");}
 }
 async function importCsv() {
   const file=window.selectedCsv;
@@ -2364,9 +2455,9 @@ async function importCsv() {
   const result=await response.json();
   if(!response.ok){showToast(result.error);return;}
   state=result.state;
-  modal={type:"import-matches",summary:`${result.imported} transaction(s) imported · ${result.duplicates} duplicate(s) skipped. Confirm a match only if it is the same purchase.`};
+  modal="";
   render();
-  showToast("Import saved. Review suggested receipt matches before linking anything.");
+  showToast(`${result.imported} transaction(s) imported; ${result.duplicates} duplicate(s) skipped.`);
 }
 async function saveSplit() {
   const transaction=state.transactions.find((item)=>item.id===modal.splitId);

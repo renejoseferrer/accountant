@@ -355,18 +355,8 @@ async function syncPlaidItems(items) {
           note: "Bank sync"
         };
         if (type === "expense") {
-          const suggestedReceipt = (state.groceryReceipts || []).find((receipt) =>
-            !receipt.matchedTransactionId && ReceiptValidation.receiptCandidate(receipt, record));
-          if (suggestedReceipt) {
-            const original = state.transactions.find((entry) => entry.id === suggestedReceipt.expenseTransactionId);
-            if (original && original.status === "Actual") {
-              original.status = "Superseded";
-              original.supersededByTransactionId = record.id;
-            }
-            record.source = "bank";
-            record.bankImported = true;
-            record.receiptSuggestionId = suggestedReceipt.id;
-          }
+          record.source = "bank";
+          record.bankImported = true;
         }
         state.transactions.unshift(record);
         reconcileExpected(state, record);
@@ -545,7 +535,8 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
           return send(res, 400, { error: "Choose an existing chequing, savings, or credit-card account." });
         }
         if (account.kind === "cash" && moneyCents(account.balance) < input.receiptTotalCents) {
-          return send(res, 400, { error: "The selected cash account balance is below this expense. Update its balance or choose another payment account." });
+          const balanceCents = moneyCents(account.balance);
+          return send(res, 400, { error: `This expense is ${ReceiptValidation.formatCents(input.receiptTotalCents)}, but ${account.name} has ${ReceiptValidation.formatCents(balanceCents)} available; it is short by ${ReceiptValidation.formatCents(input.receiptTotalCents - balanceCents)}. Update its balance or choose another payment account.` });
         }
         const id = crypto.randomUUID();
         const transactionId = crypto.randomUUID();
@@ -591,8 +582,7 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
           receiptTotalCents: input.receiptTotalCents,
           expenseTotalCents: input.receiptTotalCents,
           expenseTransactionId: transactionId,
-          matchedTransactionId: null,
-          matchStatus: "pending",
+          matched: false,
           items: input.items,
           ...(input.attachment ? {
             attachmentType: input.attachment.type,
@@ -603,32 +593,62 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         };
         state.groceryReceipts ||= [];
         state.groceryReceipts.unshift(receipt);
+        ReceiptValidation.saveOcrCorrections(state, submitted);
         state.transactions.unshift(transaction);
         writeData(state);
         return send(res, 201, { receipt: ReceiptValidation.safeReceipt(receipt), state: publicState(state) });
       }
-      if (req.method === "PATCH" && url.pathname.startsWith("/api/receipts/")) {
-        const id = decodeURIComponent(url.pathname.split("/").pop());
-        const update = await body(req);
-        const state = readData();
-        const receipt = (state.groceryReceipts || []).find((item) => item.id === id);
-        const transaction = state.transactions.find((item) => item.id === update.transactionId);
-      if (!receipt || typeof update.transactionId !== "string") {
-        return send(res, 400, { error: "Choose a saved receipt and a bank transaction." });
-      }
-      if (update.reject === true) {
-        if (!transaction) return send(res, 404, { error: "Bank transaction not found." });
-        ReceiptValidation.rejectReceiptSuggestion(receipt, transaction);
-        writeData(state);
-        return send(res, 200, { receipt: ReceiptValidation.safeReceipt(receipt), rejected: true });
+        if (req.method === "PATCH" && url.pathname.startsWith("/api/receipts/") && url.pathname.endsWith("/match-status")) {
+          const parts = url.pathname.split("/");
+          const id = decodeURIComponent(parts[parts.length - 2]);
+          const update = await body(req);
+          if (typeof update.matched !== "boolean") return send(res, 400, { error: "Choose whether this receipt is matched to a bank file." });
+          const state = readData();
+          const receipt = (state.groceryReceipts || []).find((item) => item.id === id);
+          if (!receipt) return send(res, 404, { error: "Receipt expense not found." });
+          receipt.matched = update.matched;
+          writeData(state);
+          return send(res, 200, { receipt: ReceiptValidation.safeReceipt(receipt), state: publicState(state) });
         }
-      if (update.confirm !== true) {
-        return send(res, 400, { error: "Confirm or reject the suggested bank transaction. Nothing is linked automatically." });
+        if (req.method === "POST" && url.pathname === "/api/opening-investment-contributions") {
+          const input = await body(req);
+          const state = readData();
+          const account = state.accounts.find((item) => item.id === input.accountId && item.kind === "investment" && !item.closed);
+          const cents = Number(input.amountCents);
+          const date = input.date ? normalizeDate(input.date) : null;
+          if (!account || !Number.isSafeInteger(cents) || cents <= 0 || (input.date && !date)) {
+            return send(res, 400, { error: "Choose an open investment account, a positive amount, and an optional valid date." });
+          }
+          state.openingInvestmentContributions ||= [];
+          state.openingInvestmentContributions.unshift({
+            id: crypto.randomUUID(), accountId: account.id, owner: account.owner, amountCents: cents, date
+          });
+          writeData(state);
+          return send(res, 201, { state: publicState(state) });
         }
-      ReceiptValidation.applyReceiptLink(receipt, transaction, state.transactions);
-        writeData(state);
-        return send(res, 200, { receipt: ReceiptValidation.safeReceipt(receipt) });
-      }
+        if (req.method === "POST" && url.pathname === "/api/card-credits") {
+          const input = await body(req);
+          const state = readData();
+          const debt = state.accounts.find((item) => item.id === input.debtAccountId && item.kind === "liability" && !item.closed);
+          const cents = Number(input.amountCents);
+          const date = normalizeDate(input.date);
+          if (!debt || !Number.isSafeInteger(cents) || cents <= 0 || !date) {
+            return send(res, 400, { error: "Choose an open debt account, a positive amount, and a valid date." });
+          }
+          const balanceCents = moneyCents(debt.balance);
+          if (cents > balanceCents) {
+            return send(res, 409, { error: `The credit is ${ReceiptValidation.formatCents(cents)}, but ${debt.name} owes ${ReceiptValidation.formatCents(balanceCents)}. A card credit cannot reduce the balance below $0.00.` });
+          }
+          debt.balance = (balanceCents - cents) / 100;
+          state.transactions.unshift({
+            id: crypto.randomUUID(), date, merchant: String(input.merchant || "").trim().slice(0, 100) || "Card cashback",
+            amount: cents / 100, amountCents: cents, category: "Card credit", type: "transfer",
+            owner: debt.owner, account: debt.name, debtAccountId: debt.id, status: "Actual",
+            note: "Card credit", manual: true
+          });
+          writeData(state);
+          return send(res, 201, { state: publicState(state) });
+        }
       if (req.method === "DELETE" && url.pathname.startsWith("/api/receipts/")) {
         const id = decodeURIComponent(url.pathname.split("/").pop());
         const state = readData();
@@ -909,20 +929,16 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
           fingerprints.add(key);
           t.bankImported = true;
           t.source = "bank";
-          ReceiptValidation.assignReceiptSuggestion(state.groceryReceipts, t);
           return true;
         });
         for (const transaction of fresh) {
-          const suggestedReceipt = transaction.receiptSuggestionId
-            ? (state.groceryReceipts || []).find((receipt) => receipt.id === transaction.receiptSuggestionId)
-            : null;
           const rule = state.merchantRules.find((candidate) => transaction.merchant.toLowerCase().includes(candidate.merchant.toLowerCase()));
           if (rule && transaction.type === "expense") transaction.category = rule.category;
           const importedAccount = state.accounts.find((candidate) =>
             candidate.owner === transaction.owner &&
             (candidate.name.toLowerCase() === transaction.account.toLowerCase() || candidate.last4 === transaction.last4)
           );
-          if (transaction.type === "expense" && importedAccount?.kind === "liability" && !suggestedReceipt) {
+          if (transaction.type === "expense" && importedAccount?.kind === "liability") {
             transaction.balanceAppliedCents = moneyCents(transaction.amount);
             importedAccount.balance = (moneyCents(importedAccount.balance) + transaction.balanceAppliedCents) / 100;
           }
