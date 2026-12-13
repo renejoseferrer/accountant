@@ -171,6 +171,17 @@ tr:last-child td { border-bottom:0; }
 .progress { height:7px; border-radius:8px; background:#eef2ee; overflow:hidden; }
 .progress span { height:100%; display:block; border-radius:inherit; background:#67a17a; }
 .progress.over span { background:#d59a4c; }
+.allowance-list { display:grid; gap:0; padding:0 20px 18px; }
+.allowance-row { display:grid; min-width:0; gap:8px; padding:12px 0; border-bottom:1px solid var(--line); }
+.allowance-row:last-child { border-bottom:0; }
+.allowance-row strong,.allowance-row small { min-width:0; overflow-wrap:anywhere; line-height:1.5; }
+.allowance-row strong { color:var(--ink); font-size:12px; }
+.allowance-row small { color:#66736b; font-size:11px; }
+.allowance-track { width:100%; height:10px; overflow:hidden; border-radius:8px; background:#e8eee9; }
+.allowance-track span { display:block; height:100%; background:#67a17a; }
+.allowance-track.caution span { background:#d59a4c; }
+.allowance-track.overspent { background:#fbe2e0; box-shadow:inset 0 0 0 1px #bd4d46; }
+.allowance-track.overspent span { background:#bd4d46; }
 .progress-target { text-align:right; font-weight:700; color:#3e5045; }
 .ratio-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; padding:0 18px 18px; }
 .ratio-box { border:1px solid #edf1ed; border-radius:11px; padding:13px; }

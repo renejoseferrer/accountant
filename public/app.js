@@ -1009,14 +1009,20 @@ function personalWantsMarkup(showPeriod) {
   const balances = HouseholdMath.personalWantsAllowances(state, start, householdDate());
   const rows = ["Partner A", "Partner B"].map((owner) => {
     const item = balances[owner];
-    const balance = item.balance < 0 ? `${cad(fromCents(-item.balance))} overspent` : `${cad(fromCents(item.balance))} left`;
-    return `<div class="metric-row"><span><strong>${esc(displayName(owner))} wants: ${balance}</strong>${showPeriod ? `<small>${start ? `Since ${dateLabel(start)}: ${cad(fromCents(item.periodTopups))} topped up · ${cad(fromCents(item.periodSpending))} spent on purchases, net of recorded returns` : "Record a payday to see this period's top-ups and spending."}</small>` : ""}</span></div>`;
+    const overspent = item.balance < 0;
+    const usage = item.topups > 0 ? item.spending / item.topups : 0;
+    const fill = overspent ? (item.topups > 0 ? 2 - usage : 0) : usage;
+    const width = Math.max(0, Math.min(100, fill * 100));
+    const tone = overspent ? "overspent" : usage >= 0.75 ? "caution" : "calm";
+    const balance = overspent ? `overspent by ${cad(fromCents(-item.balance))}` : `${cad(fromCents(item.balance))} left`;
+    const label = `${displayName(owner)} wants — ${balance} (${cad(fromCents(item.spending))} spent of ${cad(fromCents(item.topups))} topped up)`;
+    return `<div class="allowance-row"><strong>${esc(label)}</strong><div class="allowance-track ${tone}" role="progressbar" aria-label="${esc(displayName(owner))} wants allowance" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${width}" aria-valuetext="${esc(label)}${overspent ? "; bar drains from the right as overspending grows" : ""}"><span style="width:${width}%"></span></div>${showPeriod ? `<small>${start ? `Since ${dateLabel(start)}: ${cad(fromCents(item.periodTopups))} topped up · ${cad(fromCents(item.periodSpending))} spent on purchases, net of recorded returns` : "Record a payday to see this period's top-ups and spending."}</small>` : ""}</div>`;
   }).join("");
   const working = ["Partner A", "Partner B"].map((owner) => {
     const item = balances[owner];
     return `<div>${esc(displayName(owner))}: ${cad(fromCents(item.topups))} top-ups − ${cad(fromCents(item.spending))} wants spending = ${cad(fromCents(item.balance))}</div>`;
   }).join("");
-  return sectionCard("Personal wants allowances", "Virtual bookkeeping, shared equally at each pay. No bank money moves; balances carry over.", `<div class="metric-list">${rows}</div><details><summary>Show the working</summary><div class="notice">${working}<small>Based on recorded pay allocations and want-marked expenses through today. Joint amounts split equally; an odd cent goes to ${esc(displayName("Partner A"))}. Expenses with recorded returns are shown net of those returns. Income without a recorded wants allocation adds nothing.</small></div></details>`);
+  return sectionCard("Personal wants allowances", "Virtual bookkeeping, shared equally at each pay. No bank money moves; balances carry over. An overspent bar drains from the right as the overage grows.", `<div class="allowance-list">${rows}</div><details><summary>Show the working</summary><div class="notice">${working}<small>Based on recorded pay allocations and want-marked expenses through today. Joint amounts split equally; an odd cent goes to ${esc(displayName("Partner A"))}. Expenses with recorded returns are shown net of those returns. Income without a recorded wants allocation adds nothing.</small></div></details>`);
 }
 function budgetPaceMarkup() {
   const pace = budgetPaceModel();
