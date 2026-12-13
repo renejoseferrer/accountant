@@ -1,4 +1,25 @@
 const app = document.getElementById("app");
+const originalFetch = window.fetch.bind(window);
+let workspaceWritesInFlight = 0;
+let workspaceWriteRevision = 0;
+window.fetch = (resource, options) => {
+  const method = String(options?.method || "GET").toUpperCase();
+  if (typeof resource !== "string" || !resource.startsWith("/api/") || ["GET", "HEAD", "OPTIONS"].includes(method)) {
+    return originalFetch(resource, options);
+  }
+  workspaceWritesInFlight += 1;
+  workspaceWriteRevision += 1;
+  const finish = () => setTimeout(() => {
+    workspaceWritesInFlight -= 1;
+    workspaceWriteRevision += 1;
+    if (liveRefreshDeferred) refreshWorkspace();
+  }, 0);
+  return originalFetch(resource, options).then((response) => {
+    try { response.clone().arrayBuffer().then(finish, finish); }
+    catch { finish(); }
+    return response;
+  }, (error) => { finish(); throw error; });
+};
 const navItems = [
   ["overview", "Overview", "⌂"],
   ["balance", "Balance Sheet", "◫"],
@@ -42,7 +63,7 @@ const categoryColors = ["#317f53", "#8db59a", "#c5dba8"];
 function readPreference(key, fallback) {
   try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
 }
-function markDemoRecords() {
+function markDemoRecords(book) {
   const demoIds={
     accounts:["checking-a","checking-j","hisa-b","checking-b","emergency-j","tfsa-a","rrsp-b","fhsa-b","visa-j","car-a"],
     transactions:["t1","t2","t3","t4","t5","t6","t7","t8","t9","t10","t11","t12","t13","t14","t15","t16"],
@@ -50,11 +71,11 @@ function markDemoRecords() {
     taxDeductions:["tax1","tax2"]
   };
   for(const [key,ids] of Object.entries(demoIds)){
-    const records=state[key]||[];
+    const records=book[key]||[];
     records.forEach(record=>{if(ids.includes(record.id))record._demo=true;});
   }
   const demoMerchants=["Loblaws","Metro Grocery","Shell","Netflix"];
-  (state.merchantRules||[]).forEach(rule=>{if(demoMerchants.includes(rule.merchant))rule._demo=true;});
+  (book.merchantRules||[]).forEach(rule=>{if(demoMerchants.includes(rule.merchant))rule._demo=true;});
 }
 async function clearDemoRecords() {
   if(!window.confirm("Remove the built-in sample accounts, transactions, paydays, bills, tax receipts, and sample merchant rules? Your manually entered records and saved grocery receipts will stay."))return;
@@ -67,6 +88,12 @@ async function clearDemoRecords() {
 }
 let state;
 let signedInUser = "";
+let liveUiRevision = 0;
+let liveFieldSnapshots = new WeakMap();
+let liveRefreshInFlight = false;
+let liveRefreshErrorReported = false;
+let liveFilePickerOpen = false;
+let liveRefreshDeferred = false;
 let screen = "overview";
 let budgetSubpage = "overview";
 let debtSubpage = "overview";
@@ -1593,6 +1620,8 @@ function pageMarkup() {
     }
   }
   bindPageEvents();
+  rememberLiveFields(page);
+  liveUiRevision += 1;
 }
 
 function modalMarkup() {
@@ -1763,13 +1792,8 @@ function modalMarkup() {
   return "";
 }
 
-async function loadState() {
-  const response = await fetch("/api/state");
-  if (response.status === 401) { signedInUser = ""; loginMarkup(); return; }
-  const result = await response.json();
-  state = result.state;
-  profileNames = state.profileNames || {};
-  for (const account of state.accounts || []) {
+function prepareClientState(book) {
+  for (const account of book.accounts || []) {
     for (const key of ["balance", "startingBalance", "minimumPayment", "monthlyPayment", "limit", "acb"]) {
       if (account[key] !== undefined && account[key] !== null) {
         account[`${key}Cents`] = amountCents(account, key);
@@ -1781,12 +1805,12 @@ async function loadState() {
       for (const key of Object.keys(account.allocation)) account.allocation[key] = HouseholdMath.fixedDecimal(String(account.allocation[key]), 2);
     }
   }
-  for (const transaction of state.transactions || []) {
+  for (const transaction of book.transactions || []) {
     transaction.amountCents = amountCents(transaction, "amount");
     transaction.amount = fromCents(transaction.amountCents);
     if (Array.isArray(transaction.splits)) transaction.splits = transaction.splits.map((split) => ({ ...split, amountCents: amountCents(split, "amount"), amount: fromCents(amountCents(split, "amount")) }));
   }
-  for (const scheduled of state.schedule || []) {
+  for (const scheduled of book.schedule || []) {
     scheduled.amountCents = amountCents(scheduled, "amount");
     scheduled.amount = fromCents(scheduled.amountCents);
     if (scheduled.grossAmount !== undefined) {
@@ -1794,21 +1818,29 @@ async function loadState() {
       scheduled.grossAmount = fromCents(scheduled.grossAmountCents);
     }
   }
-  for (const receipt of state.taxDeductions || []) {
+  for (const receipt of book.taxDeductions || []) {
     receipt.amountCents = amountCents(receipt, "amount");
     receipt.amount = fromCents(receipt.amountCents);
   }
-  state.groceryReceipts = (state.groceryReceipts || []).map((receipt) => ({
+  book.groceryReceipts = (book.groceryReceipts || []).map((receipt) => ({
     ...receipt,
     taxCents: amountCents(receipt, "tax"),
     tax: fromCents(amountCents(receipt, "tax")),
     items: (receipt.items || []).map((item) => ({ ...item, amountCents: amountCents(item, "amount"), amount: fromCents(amountCents(item, "amount")) }))
   }));
-  (state.budget || []).forEach((item) => { item.target = HouseholdMath.fixedDecimal(String(item.target), 2); });
-  state.groceryReceipts ||= [];
-  state.debtPlanExtraMonthly ||= 0;
-  state.debtPlanExtraMonthly = roundMoney(state.debtPlanExtraMonthly);
-  markDemoRecords();
+  (book.budget || []).forEach((item) => { item.target = HouseholdMath.fixedDecimal(String(item.target), 2); });
+  book.debtPlanExtraMonthly ||= 0;
+  book.debtPlanExtraMonthly = roundMoney(book.debtPlanExtraMonthly);
+  markDemoRecords(book);
+  return book;
+}
+async function loadState() {
+  const response = await fetch("/api/state", { cache: "no-store" });
+  if (response.status === 401) { signedInUser = ""; loginMarkup(); return; }
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Could not load household data.");
+  state = prepareClientState(result.state);
+  profileNames = state.profileNames || {};
   signedInUser = result.user;
   try {
     const plaidStatus = await fetch("/api/plaid/status");
@@ -1828,6 +1860,84 @@ function render() {
   labelOwnerOptions(app);
   bindGlobalEvents();
   if (modal) bindModalEvents();
+  rememberLiveFields(app);
+  liveUiRevision += 1;
+  if (liveRefreshDeferred) setTimeout(refreshWorkspace, 0);
+}
+function liveFieldValue(field) {
+  if (field.type === "checkbox" || field.type === "radio") return String(field.checked);
+  if (field.type === "file") return String(field.files?.length || 0);
+  if (field.multiple && field.options) return JSON.stringify([...field.selectedOptions].map((option) => option.value));
+  return field.value;
+}
+function rememberLiveFields(root) {
+  root.querySelectorAll("input:not([type=hidden]), select, textarea").forEach((field) => {
+    liveFieldSnapshots.set(field, liveFieldValue(field));
+  });
+}
+function liveRefreshBlocked() {
+  if (modal || liveFilePickerOpen || workspaceWritesInFlight) return true;
+  const active = document.activeElement;
+  if (active && (active.matches("input, select, textarea, [contenteditable]:not([contenteditable=false])") || active.isContentEditable)) return true;
+  return [...app.querySelectorAll("input:not([type=hidden]), select, textarea")].some((field) =>
+    !liveFieldSnapshots.has(field) || liveFieldSnapshots.get(field) !== liveFieldValue(field));
+}
+async function refreshWorkspace() {
+  if (!signedInUser || !state || liveRefreshInFlight) return;
+  if (liveRefreshBlocked()) { liveRefreshDeferred = true; return; }
+  liveRefreshDeferred = false;
+  liveRefreshInFlight = true;
+  const actor = signedInUser;
+  const uiRevision = liveUiRevision;
+  const writeRevision = workspaceWriteRevision;
+  const previousState = JSON.stringify(state);
+  try {
+    const response = await fetch("/api/state", { cache: "no-store" });
+    if (actor !== signedInUser || uiRevision !== liveUiRevision ||
+        writeRevision !== workspaceWriteRevision || liveRefreshBlocked() || previousState !== JSON.stringify(state)) {
+      if (liveRefreshBlocked()) liveRefreshDeferred = true;
+      return;
+    }
+    if (response.status === 401) {
+      signedInUser = "";
+      state = null;
+      loginMarkup();
+      showToast("Your session expired. Sign in again for updates.");
+      return;
+    }
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not check for workspace updates.");
+    if (actor !== signedInUser || uiRevision !== liveUiRevision ||
+        writeRevision !== workspaceWriteRevision || liveRefreshBlocked() || previousState !== JSON.stringify(state)) {
+      if (liveRefreshBlocked()) liveRefreshDeferred = true;
+      return;
+    }
+    const incoming = prepareClientState(result.state);
+    const current = prepareClientState(JSON.parse(previousState));
+    liveRefreshErrorReported = false;
+    if (result.user === actor && JSON.stringify(incoming) === JSON.stringify(current)) return;
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    const scrollPositions = [...app.querySelectorAll(".table-wrap, .classification-review-list")].map((element) =>
+      [element.scrollLeft, element.scrollTop]);
+    const details = [...app.querySelectorAll("details")].map((element) => element.open);
+    const sidebarOpen = app.querySelector("#sidebar")?.classList.contains("open");
+    state = incoming;
+    profileNames = state.profileNames || {};
+    signedInUser = result.user;
+    render();
+    [...app.querySelectorAll("details")].forEach((element, index) => { if (details[index]) element.open = true; });
+    [...app.querySelectorAll(".table-wrap, .classification-review-list")].forEach((element, index) => {
+      if (scrollPositions[index]) [element.scrollLeft, element.scrollTop] = scrollPositions[index];
+    });
+    if (sidebarOpen) app.querySelector("#sidebar")?.classList.add("open");
+    window.scrollTo(scrollX, scrollY);
+  } catch (error) {
+    if (!liveRefreshErrorReported) console.error("Live workspace updates are temporarily unavailable:", error);
+    liveRefreshErrorReported = true;
+  } finally {
+    liveRefreshInFlight = false;
+  }
 }
 function showToast(message) {
   document.querySelectorAll(".toast").forEach((toast)=>toast.remove());
@@ -3487,6 +3597,23 @@ function exportTaxCsv() {
 }
 
 document.addEventListener("click",(event)=>{if(!event.target.closest(".term"))document.querySelectorAll(".term.open").forEach((item)=>item.classList.remove("open"));});
+document.addEventListener("click", (event) => {
+  if (event.target.matches?.("input[type=file]") && app.contains(event.target)) liveFilePickerOpen = true;
+}, true);
+document.addEventListener("change", (event) => {
+  if (event.target.matches?.("input[type=file]")) liveFilePickerOpen = false;
+}, true);
+document.addEventListener("cancel", (event) => {
+  if (event.target.matches?.("input[type=file]")) liveFilePickerOpen = false;
+}, true);
+window.addEventListener("focus", () => { setTimeout(() => {
+  liveFilePickerOpen = false;
+  if (liveRefreshDeferred) refreshWorkspace();
+}, 0); });
+document.addEventListener("focusout", () => { if (liveRefreshDeferred) setTimeout(refreshWorkspace, 100); });
+["focusin", "input", "change", "pointerdown", "submit"].forEach((type) =>
+  document.addEventListener(type, (event) => { if (app.contains(event.target)) liveUiRevision += 1; }, true));
+setInterval(refreshWorkspace, 12000);
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || !["transaction", "receipt-entry", "receipt-scan"].includes(modal)) return;
   event.preventDefault();
