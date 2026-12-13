@@ -497,6 +497,15 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
         writeData(state, true);
         return send(res, 201, { state: publicState(normalizeMoneyState(JSON.parse(JSON.stringify(state)))) });
       }
+      if (url.pathname.startsWith("/api/want-owner/") && req.method === "PUT") {
+        const id = decodeURIComponent(url.pathname.slice("/api/want-owner/".length));
+        const input = await body(req);
+        const state = readData(true);
+        Workspace.setWantOwner(state, normalizeMoneyState(JSON.parse(JSON.stringify(state))), id, input);
+        requestContext.getStore().skipActivity = true;
+        writeData(state, true);
+        return send(res, 200, { state: publicState(normalizeMoneyState(JSON.parse(JSON.stringify(state)))) });
+      }
       if (url.pathname.startsWith("/api/accountant-messages/") && ["PATCH", "DELETE"].includes(req.method)) {
         const id = decodeURIComponent(url.pathname.slice("/api/accountant-messages/".length));
         const state = readData(true);
@@ -657,6 +666,7 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
             classificationSource: item.classificationSource,
             classificationConfirmed: item.classificationConfirmed,
             categoryConfirmed: item.categoryConfirmed,
+            ...(item.wantOwner !== undefined ? { wantOwner: item.wantOwner } : {}),
             kind: item.kind,
             amount: item.lineTotalCents / 100,
             amountCents: item.lineTotalCents

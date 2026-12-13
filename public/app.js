@@ -451,6 +451,35 @@ const classifyCategories = ["Groceries", "Housing & Utilities", "Transit & Fuel"
 const essentialsCategories = new Set(["Groceries", "Housing & Utilities", "Transit & Fuel", "Childcare", "Medical"]);
 function normalizeClassText(value) { return String(value || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, " "); }
 function defaultMark(category) { return essentialsCategories.has(category) ? "Essentials" : "Wants"; }
+function wantOwnerOptions(selected) {
+  return ["Partner A", "Partner B", "Joint"].map((owner) =>
+    `<option value="${owner}" ${owner === selected ? "selected" : ""}>${esc(owner === "Joint" ? "Shared" : displayName(owner))}</option>`).join("");
+}
+function wantOwnerSelect(transaction, item, index) {
+  const owner = HouseholdMath.wantsOwner(state, transaction, item);
+  return `<label class="want-owner-choice">Whose want? <select class="select saved-want-owner" data-transaction-id="${esc(transaction.id)}" data-index="${index === null ? "" : index}" data-item-name="${esc(index === null ? "" : item.name || "")}" data-previous="${esc(owner)}">${wantOwnerOptions(owner)}</select></label>`;
+}
+function bindSavedWantOwners(root) {
+  root.querySelectorAll(".saved-want-owner").forEach((select) => select.addEventListener("change", async () => {
+    const controls = [...root.querySelectorAll(".saved-want-owner")];
+    controls.forEach((control) => { control.disabled = true; });
+    try {
+      const response = await fetch(`/api/want-owner/${encodeURIComponent(select.dataset.transactionId)}`, {
+        method:"PUT", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({ index:select.dataset.index === "" ? null : Number(select.dataset.index),
+          itemName:select.dataset.itemName, wantOwner:select.value })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not save whose want this is.");
+      state = result.state;
+      select.dataset.previous = select.value;
+      showToast("Want allowance updated.");
+    } catch (error) {
+      select.value = select.dataset.previous;
+      showToast(error.message || "Could not save whose want this is.");
+    } finally { controls.forEach((control) => { control.disabled = false; }); }
+  }));
+}
 function suggestMark(merchant, name, category) {
   const merchantText = normalizeClassText(merchant);
   const itemText = normalizeClassText(name);
@@ -680,6 +709,9 @@ function transactionRow(t) {
   const badge = t.type === "transfer" ? `<span class="pill">${esc(t.category === "Debt repayment" ? "Debt repayment · neutral" : t.category === "Investment contribution" ? "Investment · neutral" : t.category === "General savings" ? "General savings · neutral" : t.category === "Card credit" ? "Card credit · neutral" : "Internal transfer · neutral")}</span>` : t.type === "income" ? `<span class="pill green">Income</span>` : Array.isArray(t.splits) && t.splits.length ? `<span class="pill">${esc(t.splits.map((split)=>split.category).join(" + "))}</span>` : `<span class="pill">${esc(t.category)}</span>`;
   const linkedReceipt = receiptForTransaction(t);
   const receiptAction = linkedReceipt ? `<button class="table-action" type="button" data-view-receipt="${esc(linkedReceipt.id)}">Items / proof</button>` : "";
+  const wantAction = !linkedReceipt && t.type === "expense" && t.status === "Actual" &&
+    (t.splits?.length ? t.splits.some((item) => item.classification === "Wants") : t.classification === "Wants")
+    ? `<button class="table-action" type="button" data-action="want-owner-edit" data-transaction-id="${esc(t.id)}">Whose want?</button>` : "";
   const review = "";
   const classified=allClassificationItems().filter((item)=>item.transactionId===t.id);
   const essentialsCents=classified.filter((item)=>item.classification==="Essentials").reduce((sum,item)=>sum+item.amountCents,0);
@@ -696,7 +728,7 @@ function transactionRow(t) {
     : t.manual && t.type !== "transfer"
       ? `<button type="button" class="table-action" data-edit-transaction="${esc(t.id)}">Edit</button>${t.type==="income"?`<button type="button" class="table-action" data-action="transaction-delete" data-transaction-id="${esc(t.id)}">Remove</button>`:""}`
       : "";
-  return `<tr><td data-label="Date">${dateLabel(t.date)}</td><td data-label="Merchant"><div class="merchant-cell"><span class="merchant-icon">${esc(iconFor(t.merchant))}</span><span>${esc(t.merchant)}${t.mcc ? `<small class="muted" style="display:block;font-weight:400;margin-top:3px">MCC ${esc(t.mcc)}</small>` : ""}${classSummary}${payShares}</span></div></td><td data-label="Category">${badge} ${review}</td><td data-label="Owner">${esc(displayName(t.owner))}</td><td data-label="Account">${esc(t.account)}</td><td data-label="Amount" class="amount">${signed}${cad(t.shownAmount ?? t.amount, 2)}</td><td data-label="Actions">${manualActions}${receiptAction}<button type="button" class="table-action" data-split="${esc(t.id)}">Split</button>${importRemove}</td></tr>`;
+  return `<tr><td data-label="Date">${dateLabel(t.date)}</td><td data-label="Merchant"><div class="merchant-cell"><span class="merchant-icon">${esc(iconFor(t.merchant))}</span><span>${esc(t.merchant)}${t.mcc ? `<small class="muted" style="display:block;font-weight:400;margin-top:3px">MCC ${esc(t.mcc)}</small>` : ""}${classSummary}${payShares}</span></div></td><td data-label="Category">${badge} ${review}</td><td data-label="Owner">${esc(displayName(t.owner))}</td><td data-label="Account">${esc(t.account)}</td><td data-label="Amount" class="amount">${signed}${cad(t.shownAmount ?? t.amount, 2)}</td><td data-label="Actions">${manualActions}${receiptAction}${wantAction}<button type="button" class="table-action" data-split="${esc(t.id)}">Split</button>${importRemove}</td></tr>`;
 }
 function allocatePayCents(amountValueCents) {
   const shares = PAY_ALLOCATION_FIELDS.map(([label, category]) => {
@@ -1510,6 +1542,12 @@ function pageMarkup() {
 }
 
 function modalMarkup() {
+  if (modal?.type === "want-owner-edit") {
+    const transaction = state.transactions.find((item) => item.id === modal.id);
+    if (!transaction) return "";
+    const items = transaction.splits?.length ? transaction.splits.map((item, index) => ({ item, index })) : [{ item:transaction, index:null }];
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><div class="modal-head"><h2>Whose want?</h2><button class="modal-close" data-action="modal-close" aria-label="Close">×</button></div><p>Changes affect personal allowances only, not account balances.</p>${items.filter(({item}) => item.classification === "Wants").map(({item,index}) => `<div class="want-owner-saved-row"><strong>${esc(item.name || item.category || transaction.merchant)}</strong>${wantOwnerSelect(transaction,item,index)}</div>`).join("")}<div class="modal-actions"><button type="button" class="button primary" data-action="modal-close">Done</button></div></section></div>`;
+  }
   if (modal === "proposal-add") {
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal" role="dialog" aria-modal="true"><h2>Propose a change</h2><p>A partner must approve before anything changes.</p><form id="proposalForm"><label>Description <textarea class="input" name="description" maxlength="1000" required></textarea></label><label>Change <select class="select" name="kind" id="proposalKind"><option value="classification">Move item between Needs and Wants</option><option value="category">Change expense category</option><option value="receipt-match">Mark receipt matched</option><option value="bill">Add repeating bill</option><option value="expense-amount">Correct expense amount</option><option value="expense-date">Correct expense date</option></select></label><div id="proposalFields"></div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button class="button primary">Post proposal</button></div></form></section></div>`;
   }
@@ -1887,6 +1925,7 @@ function bindPageEvents() {
 }
 async function handleAction(event) {
   const action = event.currentTarget.dataset.action;
+  if (action === "want-owner-edit") { modal = { type:"want-owner-edit", id:event.currentTarget.dataset.transactionId }; render(); return; }
   if (action === "copy-accountant-summary") {
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard access is unavailable in this browser.");
@@ -2350,6 +2389,32 @@ function bindModalEvents() {
   const modalRoot = app.querySelector(".modal-backdrop");
   if (!modalRoot || modalRoot.dataset.bound === "1") return;
   modalRoot.dataset.bound = "1";
+  if (modal?.type === "receipt-view") {
+    const receipt = (state.groceryReceipts || []).find((item) => item.id === modal.id);
+    const transaction = receipt && state.transactions.find((item) => item.id === receipt.expenseTransactionId || item.receiptId === receipt.id);
+    if (transaction) modalRoot.querySelectorAll(".receipt-item-list li").forEach((row, index) => {
+      const item = receipt.items[index];
+      if (item?.classification === "Wants" && transaction.splits?.[index]) {
+        row.insertAdjacentHTML("beforeend", wantOwnerSelect(transaction, item, index));
+      }
+    });
+  }
+  if (modal?.type === "split") {
+    const transaction = state.transactions.find((item) => item.id === modal.splitId);
+    const receipt = transaction && receiptForTransaction(transaction);
+    if (transaction && receipt?.items?.length) modalRoot.querySelectorAll(".item-split-line").forEach((row, index) => {
+      const item = receipt.items[index];
+      row.insertAdjacentHTML("beforeend", `<label class="want-owner-choice split-want-choice">Whose want? <select class="select split-want-owner">${wantOwnerOptions(HouseholdMath.wantsOwner(state,transaction,item))}</select></label>`);
+      const choice = row.querySelector(".split-want-choice");
+      const select = choice.querySelector("select");
+      if (item.wantOwner) select.dataset.explicit = "true";
+      select.addEventListener("change", () => { select.dataset.explicit = "true"; });
+      const update = () => { choice.hidden = row.querySelector(".split-item-classification").value !== "Wants"; };
+      row.querySelector(".split-item-classification").addEventListener("change", update);
+      update();
+    });
+  }
+  bindSavedWantOwners(modalRoot);
   const proposalForm = app.querySelector("#proposalForm");
   if (proposalForm) {
     const updateFields = () => {
@@ -2582,6 +2647,22 @@ function bindModalEvents() {
     const categorySelect=manualTransactionForm.elements.namedItem("category");
     const markSelect=markRow.querySelector("select");
     const hasExisting=modal?.type==="transaction"&&state.transactions.some((item)=>item.id===modal.id);
+    const wantChoice=document.createElement("label");
+    wantChoice.className="want-owner-choice";
+    wantChoice.innerHTML=`Whose want? <select class="select" name="wantOwner">${wantOwnerOptions(editingTransaction ? HouseholdMath.wantsOwner(state,editingTransaction) : "Joint")}</select>`;
+    markRow.append(wantChoice);
+    const wantSelect=wantChoice.querySelector("select");
+    if(editingTransaction?.wantOwner)wantSelect.dataset.explicit="true";
+    const updateWantChoice=()=>{
+      wantChoice.hidden=markSelect.value!=="Wants"||manualTransactionForm.elements.namedItem("type").value!=="expense"||Boolean(editingTransaction?.splits?.length);
+      if(wantSelect.dataset.explicit!=="true"){
+        const account=state.accounts.find((item)=>item.id===manualTransactionForm.elements.namedItem("accountId").value);
+        if(account)wantSelect.value=account.owner;
+      }
+    };
+    wantSelect.addEventListener("change",()=>{wantSelect.dataset.explicit="true";});
+    manualTransactionForm.elements.namedItem("accountId").addEventListener("change",updateWantChoice);
+    manualTransactionForm.elements.namedItem("type").addEventListener("change",updateWantChoice);
     let categoryExplicit=false;
     let markExplicit=false;
     const updateSuggestion=()=>{
@@ -2589,12 +2670,13 @@ function bindModalEvents() {
       markRow.querySelector("small").textContent=`Suggestion: ${suggestion.classification||"Unclassified"} · ${suggestion.source} · ${suggestion.confidence}; confirm before saving`;
       if(!hasExisting && suggestion.source==="answer rule" && !categoryExplicit)categorySelect.value=suggestion.category;
       if(suggestion.classification&&!hasExisting&&!markExplicit)markSelect.value=suggestion.classification;
+      updateWantChoice();
     };
     markSelect.value=modal?.type==="transaction"?state.transactions.find((item)=>item.id===modal.id)?.classification||"Wants":"Wants";
     categorySelect.parentElement.parentElement.insertAdjacentElement("afterend",markRow);
     manualTransactionForm.elements.namedItem("merchant").addEventListener("input",updateSuggestion);
     categorySelect.addEventListener("change",()=>{categoryExplicit=true;updateSuggestion();});
-    markSelect.addEventListener("change",()=>{markExplicit=true;});
+    markSelect.addEventListener("change",()=>{markExplicit=true;updateWantChoice();});
     updateSuggestion();
   }
   const file=app.querySelector("#csvFile");
@@ -2758,6 +2840,11 @@ function bindModalEvents() {
       const price = row.querySelector(".receipt-item-price");
       if (kind.value === "discount") price.removeAttribute("min");
       row.prepend(kind);
+      const savedItem = receiptDraft?.items?.[index];
+      const currentAccount = state.accounts.find((account) => account.id === app.querySelector("#receiptAccount").value);
+      row.insertAdjacentHTML("beforeend", `<label class="want-owner-choice receipt-want-choice">Whose want? <select class="select receipt-want-owner">${wantOwnerOptions(savedItem?.wantOwner || currentAccount?.owner || "Joint")}</select></label>`);
+      if (savedItem?.wantOwnerExplicit) row.querySelector(".receipt-want-owner").dataset.explicit = "true";
+      row.querySelector(".receipt-want-owner").addEventListener("change", (event) => { event.currentTarget.dataset.explicit = "true"; });
       kind.addEventListener("change", () => {
         if (kind.value === "discount") {
           price.removeAttribute("min");
@@ -2783,6 +2870,8 @@ function bindModalEvents() {
       });
       row.querySelector(".receipt-item-category").addEventListener("change", () => { row.dataset.categoryExplicit = "true"; refreshReceiptOverrideWarning(); });
     });
+    app.querySelector("#receiptAccount").addEventListener("change", syncReceiptWantOwners);
+    app.querySelector("#recordOwner")?.addEventListener("change", syncReceiptWantOwners);
     refreshReceiptOverrideWarning();
   }
   app.querySelector("#receiptApplyCategory")?.addEventListener("change", (event) => {
@@ -2832,6 +2921,9 @@ function readReceiptDraft() {
       kind:row.querySelector(".receipt-item-kind").value,
       category:row.querySelector(".receipt-item-category").value,
       classification:row.querySelector(".receipt-item-classification").value,
+      wantOwner:row.querySelector(".receipt-item-classification").value === "Wants" && row.querySelector(".receipt-want-owner").dataset.explicit === "true"
+        ? row.querySelector(".receipt-want-owner").value : undefined,
+      wantOwnerExplicit:row.querySelector(".receipt-want-owner").dataset.explicit === "true",
       classificationExplicit:row.dataset.classificationExplicit === "true",
       categoryExplicit:row.dataset.categoryExplicit === "true",
       classificationConfirmed:false
@@ -2847,9 +2939,20 @@ function readReceiptDraft() {
     items
   };
 }
+function syncReceiptWantOwners() {
+  const account = state.accounts.find((item) => item.id === app.querySelector("#receiptAccount")?.value);
+  app.querySelectorAll(".receipt-item-row").forEach((row) => {
+    const choice = row.querySelector(".receipt-want-choice");
+    const select = row.querySelector(".receipt-want-owner");
+    if (!choice || !select) return;
+    choice.hidden = row.querySelector(".receipt-item-classification").value !== "Wants";
+    if (select.dataset.explicit !== "true" && account) select.value = account.owner;
+  });
+}
 function refreshReceiptOverrideWarning() {
   const warning = app.querySelector("#receiptOverrideWarning");
   if (!warning) return;
+  syncReceiptWantOwners();
   const overrides = [...app.querySelectorAll(".receipt-item-row")].map((row) => {
     if (row.querySelector(".receipt-item-kind").value === "discount") return "";
     const name = row.querySelector(".receipt-item-name").value.trim();
@@ -3166,7 +3269,8 @@ async function saveManualTransaction(event) {
   if(account.kind==="liability"&&!account.startingBalance&&type==="expense")account.startingBalance=subtractMoney(account.balance,amountValue);
   const suggestion=suggestMark(String(data.get("merchant")).trim(),"",category);
   const classification=entryType==="expense"?String(data.get("classification")||existing?.classification||suggestion.classification||"Wants"):existing?.classification;
-  const updated={...(existing||{}),id:id||`manual-${Date.now()}`,date:String(data.get("date")),merchant:String(data.get("merchant")).trim(),amount:amountValue,category,type,owner:account.owner,account:account.name,status:"Actual",note:"Manual entry",manual:true,isPay:entryType==="income",...(entryType==="income"?{payAllocationCents}:{payAllocationCents:undefined}),...(entryType==="expense"?{classification,classificationSource:suggestion.source,classificationConfidence:suggestion.confidence,classificationConfirmed:existing?.classification===classification?existing.classificationConfirmed:suggestion.source==="answer rule"&&suggestion.confidence==="high"&&suggestion.classification===classification}:{}),...(entryType==="debt"?{debtAccountId:debtAccount.id,sourceAccountId:account.id}:{})};
+  const wantOwnerControl=event.currentTarget.elements.namedItem("wantOwner");
+  const updated={...(existing||{}),id:id||`manual-${Date.now()}`,date:String(data.get("date")),merchant:String(data.get("merchant")).trim(),amount:amountValue,category,type,owner:account.owner,account:account.name,status:"Actual",note:"Manual entry",manual:true,isPay:entryType==="income",...(entryType==="income"?{payAllocationCents}:{payAllocationCents:undefined}),...(entryType==="expense"?{classification,classificationSource:suggestion.source,classificationConfidence:suggestion.confidence,classificationConfirmed:existing?.classification===classification?existing.classificationConfirmed:suggestion.source==="answer rule"&&suggestion.confidence==="high"&&suggestion.classification===classification}:{}),...(entryType==="expense"&&classification==="Wants"&&wantOwnerControl?.dataset.explicit==="true"?{wantOwner:wantOwnerControl.value}:{}),...(entryType==="debt"?{debtAccountId:debtAccount.id,sourceAccountId:account.id}:{})};
   if(existing)state.transactions[state.transactions.indexOf(existing)]=updated;else state.transactions.unshift(updated);
   if(!await persist({classificationChangeReason:"Updated in the manual ledger form"}))return;
   modal="";render();showToast("Ledger entry and account balance saved.");
@@ -3268,6 +3372,8 @@ async function saveSplit() {
       index,
       category:categories[index].value,
       classification:classifications[index].value,
+      ...(classifications[index].value === "Wants" && app.querySelectorAll(".split-want-owner")[index].dataset.explicit === "true"
+        ? {wantOwner:app.querySelectorAll(".split-want-owner")[index].value} : {}),
       confirmed:true
     }));
     const response=await fetch(`/api/transactions/${encodeURIComponent(transaction.id)}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({itemUpdates,reason})});
