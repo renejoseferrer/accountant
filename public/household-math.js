@@ -181,9 +181,10 @@
     return account?.owner || transaction.owner;
   }
 
-  function personalWantsAllowances(state, startDate, endDate) {
+  function personalWantsAllowances(state, startDate, endDate, includeRecent = false) {
     const result = Object.fromEntries(["Partner A", "Partner B"].map((owner) =>
       [owner, { topups: 0, spending: 0, periodTopups: 0, periodSpending: 0 }]));
+    const recent = includeRecent ? { "Partner A": [], "Partner B": [] } : null;
     const receipts = state.groceryReceipts || [];
     for (const transaction of state.transactions || []) {
       if (transaction.status !== "Actual" || !transaction.date || transaction.date > endDate) continue;
@@ -219,10 +220,22 @@
         for (const [partner, amount] of [["Partner A", first], ["Partner B", second]]) {
           result[partner].spending += amount;
           if (inPeriod) result[partner].periodSpending += amount;
+          if (recent && (owner === partner || owner === "Joint")) {
+            recent[partner].push({
+              date: transaction.date,
+              name: item.name || item.category || transaction.merchant || "Expense",
+              merchant: transaction.merchant || "Store not recorded",
+              amount,
+              shared: owner === "Joint"
+            });
+          }
         }
       }
     }
-    for (const values of Object.values(result)) values.balance = values.topups - values.spending;
+    for (const [owner, values] of Object.entries(result)) {
+      values.balance = values.topups - values.spending;
+      if (recent) values.recentSpending = recent[owner].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10);
+    }
     return result;
   }
 

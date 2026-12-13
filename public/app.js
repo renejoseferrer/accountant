@@ -1038,7 +1038,7 @@ function personalWantsMarkup(showPeriod) {
     view = "Combined Household";
     start = budgetPaceModel()?.start;
   } finally { view = previousView; }
-  const balances = HouseholdMath.personalWantsAllowances(state, start, householdDate());
+  const balances = HouseholdMath.personalWantsAllowances(state, start, householdDate(), showPeriod);
   const rows = ["Partner A", "Partner B"].map((owner) => {
     const item = balances[owner];
     const overspent = item.balance < 0;
@@ -1048,13 +1048,16 @@ function personalWantsMarkup(showPeriod) {
     const tone = overspent ? "overspent" : usage >= 0.75 ? "caution" : "calm";
     const balance = overspent ? `overspent by ${cad(fromCents(-item.balance))}` : `${cad(fromCents(item.balance))} left`;
     const label = `${displayName(owner)} wants — ${balance} (${cad(fromCents(item.spending))} spent of ${cad(fromCents(item.topups))} topped up)`;
-    return `<div class="allowance-row"><strong>${esc(label)}</strong><div class="allowance-track ${tone}" role="progressbar" aria-label="${esc(displayName(owner))} wants allowance" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${width}" aria-valuetext="${esc(label)}${overspent ? "; bar drains from the right as overspending grows" : ""}"><span style="width:${width}%"></span></div>${showPeriod ? `<small>${start ? `Since ${dateLabel(start)}: ${cad(fromCents(item.periodTopups))} topped up · ${cad(fromCents(item.periodSpending))} spent on purchases, net of recorded returns` : "Record a payday to see this period's top-ups and spending."}</small>` : ""}</div>`;
+    const recent = showPeriod ? (item.recentSpending.length
+      ? `<ul class="allowance-spending-list">${item.recentSpending.map((entry) => `<li><span><strong>${esc(entry.name)}</strong><small>${dateLabel(entry.date)} · ${esc(entry.merchant)}${entry.shared ? " · Shared" : ""}</small></span><strong>${cad(fromCents(entry.amount))}</strong></li>`).join("")}</ul>`
+      : `<small>No wants spending yet.</small>`) : "";
+    return `<div class="allowance-row"><strong>${esc(label)}</strong><div class="allowance-track ${tone}" role="progressbar" aria-label="${esc(displayName(owner))} wants allowance" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${width}" aria-valuetext="${esc(label)}${overspent ? "; bar drains from the right as overspending grows" : ""}"><span style="width:${width}%"></span></div>${showPeriod ? `<small>${start ? `Since ${dateLabel(start)}: ${cad(fromCents(item.periodTopups))} topped up · ${cad(fromCents(item.periodSpending))} spent on purchases, net of recorded returns` : "Record a payday to see this period's top-ups and spending."}</small>` : ""}${recent}</div>`;
   }).join("");
   const working = ["Partner A", "Partner B"].map((owner) => {
     const item = balances[owner];
     return `<div>${esc(displayName(owner))}: ${cad(fromCents(item.topups))} top-ups − ${cad(fromCents(item.spending))} wants spending = ${cad(fromCents(item.balance))}</div>`;
   }).join("");
-  return sectionCard("Personal wants allowances", "Virtual bookkeeping, shared equally at each pay. No bank money moves; balances carry over. An overspent bar drains from the right as the overage grows.", `<div class="allowance-list">${rows}</div><details><summary>Show the working</summary><div class="notice">${working}<small>Based on recorded pay allocations and want-marked expenses through today. Joint amounts split equally; an odd cent goes to ${esc(displayName("Partner A"))}. Expenses with recorded returns are shown net of those returns. Income without a recorded wants allocation adds nothing.</small></div></details>`);
+  return sectionCard("Personal wants allowances", "Virtual bookkeeping, shared equally at each pay. No bank money moves; balances carry over. An overspent bar drains from the right as the overage grows.", `<div class="allowance-list">${rows}</div>${showPeriod ? "" : `<details><summary>Show the working</summary><div class="notice">${working}<small>Based on recorded pay allocations and want-marked expenses through today. Joint amounts split equally; an odd cent goes to ${esc(displayName("Partner A"))}. Expenses with recorded returns are shown net of those returns. Income without a recorded wants allocation adds nothing.</small></div></details>`}`);
 }
 function budgetPaceMarkup() {
   const pace = budgetPaceModel();

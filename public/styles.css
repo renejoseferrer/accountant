@@ -177,6 +177,11 @@ tr:last-child td { border-bottom:0; }
 .allowance-row strong,.allowance-row small { min-width:0; overflow-wrap:anywhere; line-height:1.5; }
 .allowance-row strong { color:var(--ink); font-size:12px; }
 .allowance-row small { color:#66736b; font-size:11px; }
+.allowance-spending-list { list-style:none; margin:0; padding:0; }
+.allowance-spending-list li { display:flex; justify-content:space-between; align-items:start; gap:12px; padding:7px 0; border-top:1px solid var(--line); }
+.allowance-spending-list li > span { min-width:0; }
+.allowance-spending-list li small { display:block; }
+.allowance-spending-list li > strong { flex-shrink:0; }
 .allowance-track { width:100%; height:10px; overflow:hidden; border-radius:8px; background:#e8eee9; }
 .allowance-track span { display:block; height:100%; background:#67a17a; }
 .allowance-track.caution span { background:#d59a4c; }
