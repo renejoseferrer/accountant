@@ -1,10 +1,10 @@
-const CACHE_NAME = "ferrer-finance-shell-v23";
+const CACHE_NAME = "ferrer-finance-shell-v24";
 const APP_SHELL = [
   "/",
   "/index.html",
   "/styles.css?v=interface-20261213",
-  "/household-math.js?v=category-plan-20261213",
-  "/app.js?v=interface-20261213",
+  "/household-math.js?v=categories-20261213",
+  "/app.js?v=categories-20261213",
   "/manifest.webmanifest",
   "/images/ferrer-crest.webp",
   "/icons/ferrer-shield-192.png",

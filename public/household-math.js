@@ -8,6 +8,17 @@
     "Family & Childcare", "Entertainment & Leisure", "Miscellaneous / Irregular",
     "Debt Repayment", "Savings & Investments"
   ];
+  const LEGACY_EXPENSE_CATEGORIES = {
+    "Groceries": "Food", "Dining": "Food", "Housing & Utilities": "Housing",
+    "Transit & Fuel": "Transportation", "Childcare": "Family & Childcare",
+    "Medical": "Health & Personal Care", "Shopping": "Miscellaneous / Irregular",
+    "Subscriptions": "Miscellaneous / Irregular", "Other": "Miscellaneous / Irregular"
+  };
+
+  function expenseCategory(category) {
+    return Object.prototype.hasOwnProperty.call(LEGACY_EXPENSE_CATEGORIES, category)
+      ? LEGACY_EXPENSE_CATEGORIES[category] : category;
+  }
 
   function toCents(value) {
     const text = String(value ?? "0").trim();
@@ -84,6 +95,9 @@
   }
 
   function budgetCategoryFor(category, merchant, classification) {
+    const mapped = expenseCategory(category);
+    if (CATEGORY_PLAN_CATEGORIES.includes(mapped)) return mapped;
+    if (mapped === "Food — Needs" || mapped === "Food — Wants") return "Food";
     const categoryText = String(category || "").toLowerCase();
     const text = `${categoryText} ${merchant || ""}`.toLowerCase();
     if (/debt repayment/.test(categoryText)) return "Debt Repayment";
@@ -98,7 +112,7 @@
     if (/insurance/.test(text)) return "Insurance";
     if (/medical|health/.test(categoryText)) return "Health & Personal Care";
     if (/childcare/.test(categoryText)) return "Family & Childcare";
-    if (/subscription|shopping/.test(categoryText)) return "Entertainment & Leisure";
+    if (/subscription|shopping/.test(categoryText)) return "Miscellaneous / Irregular";
     return "Miscellaneous / Irregular";
   }
 
@@ -359,6 +373,8 @@
 
   return {
     CATEGORY_PLAN_CATEGORIES,
+    LEGACY_EXPENSE_CATEGORIES,
+    expenseCategory,
     calculateLedger,
     countsTowardSpending,
     calculateBudgetPlan,
