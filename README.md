@@ -53,7 +53,7 @@ It also continues to work as a normal website on desktop and mobile browsers.
 - Household date defaults use the `America/Edmonton` time zone.
 - Money records carry integer-cent values for calculations and CAD amounts display two decimal places. Interest rates and percentages are stored as fixed two-decimal strings.
 - Cash flow totals and category breakdowns use the same cent-based calculation, with joint amounts split by the selected household view.
-- Monthly plan actuals are month-to-date; targets use full-month equivalents and a projected month-end amount.
+- Monthly budget targets and the category plan use income received this month. Targets show month-to-date usage and a projected month-end amount; savings and investment usage reflects recorded transfers.
 
 Expected paydays and bills remain separate from actual balances. The app includes the 55/5/10/15/15 budget split, transaction routing, reconciliation, debt and investment views, and tax receipt export.
 

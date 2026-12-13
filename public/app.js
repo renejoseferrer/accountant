@@ -768,17 +768,25 @@ function ledgerTableHeader(headers) {
 function ratioCard(title, value, note, calculation) {
   return `<div class="ratio-box"><div class="ratio-title">${term(title, "", calculation)}</div><div class="ratio-number">${value}</div><div class="ratio-note">${note}</div></div>`;
 }
+function monthlyBudgetTransactions() {
+  const today = householdDate();
+  const monthStart = `${today.slice(0, 7)}-01`;
+  return visibleTransactions().filter((transaction) => transaction.status === "Actual" &&
+    HouseholdMath.countsTowardSpending(transaction) && transaction.date >= monthStart && transaction.date <= today);
+}
+function monthlyBudgetIncomeCents(transactions) {
+  return transactions.filter((transaction) => transaction.type === "income").reduce((total, transaction) =>
+    total + HouseholdMath.shareCents(amountCents(transaction, "amount"), transaction.owner, view, jointShare), 0);
+}
 function budgetMarkup() {
-  const m = metrics();
-  const basisCents = toCents(m.netMonthly);
   const now = new Date(`${householdDate()}T12:00:00Z`);
   const year = now.getUTCFullYear();
   const month = now.getUTCMonth();
   const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   const elapsedDays = now.getUTCDate();
   const monthLabel = new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", month: "short" }).format(now);
-  const actuals = visibleTransactions().filter((transaction) => transaction.status === "Actual" && HouseholdMath.countsTowardSpending(transaction) &&
-    transaction.date >= `${year}-${String(month + 1).padStart(2, "0")}-01` && transaction.date <= householdDate());
+  const actuals = monthlyBudgetTransactions();
+  const basisCents = monthlyBudgetIncomeCents(actuals);
   const sharedCents = (transaction) => HouseholdMath.shareCents(amountCents(transaction, "amount"), transaction.owner, view, jointShare);
   const expenseCents = actuals.filter((transaction) => transaction.type === "expense")
     .reduce((total, transaction) => total + HouseholdMath.transactionNetExpenseCents(transaction, view, jointShare), 0);
@@ -791,9 +799,9 @@ function budgetMarkup() {
     "Fun / Wants": wantsCents + Math.max(0, expenseCents - essentialsCents - wantsCents),
     "Debt Payoff": actuals.filter((transaction) => transaction.category === "Debt repayment")
       .reduce((total, transaction) => total + sharedCents(transaction), 0),
-    "General Savings": actuals.filter((transaction) => transaction.category === "General savings")
+    "General Savings": actuals.filter((transaction) => transaction.type === "transfer" && transaction.category === "General savings")
       .reduce((total, transaction) => total + sharedCents(transaction), 0),
-    "Investments / Wealth": actuals.filter((transaction) => transaction.category === "Investment contribution")
+    "Investments / Wealth": actuals.filter((transaction) => transaction.type === "transfer" && transaction.category === "Investment contribution")
       .reduce((total, transaction) => total + sharedCents(transaction), 0)
   };
   const plan = HouseholdMath.calculateBudgetPlan(state.budget, basisCents, actualCentsByCategory, daysInMonth, elapsedDays);
@@ -802,15 +810,19 @@ function budgetMarkup() {
     const actual = fromCents(row.actualCents);
     const target = fromCents(row.targetCents);
     const projection = fromCents(row.projectedCents);
-    const percentage = row.targetCents ? row.actualCents / row.targetCents * 100 : 0;
+    const usage = row.targetCents > 0 ? row.actualCents / row.targetCents : 0;
+    const over = row.actualCents > row.targetCents;
+    const width = Math.max(0, Math.min(100, (over ? (row.targetCents > 0 ? 2 - usage : 0) : usage) * 100));
+    const tone = over ? "overspent" : usage >= 0.75 ? "caution" : "calm";
+    const overLabel = over ? `Over by ${cad(fromCents(row.actualCents - row.targetCents))}` : "";
     const targetPercent = state.budget.find((item) => item.category === row.category).target;
     const details = row.category === "Essentials"
       ? `${cad(actual)} in line items and transactions marked Essentials`
       : row.category === "Fun / Wants"
         ? `${cad(actual)} in line items and transactions marked Wants`
         : `${cad(actual)} recorded ${row.category.toLowerCase()} activity`;
-    const calculation = `${details}; ${targetPercent}% × ${cad(fromCents(basisCents))} full-month income = ${cad(target)}`;
-    return `<div class="budget-row"><span>${definitions[row.category] ? term(row.category, "", calculation) : esc(row.category)}</span><div><div class="progress ${percentage > 100 ? "over" : ""}"><span style="width:${Math.min(100, percentage)}%"></span></div><div class="muted budget-figures" style="font-size:9px;margin-top:4px"><span>Month to date, ${monthLabel} 1–${elapsedDays}: ${cad(actual)}</span><span>Full month target: ${cad(target)}</span><span>Projected month end: ${cad(projection)}</span></div></div><span class="progress-target">${esc(targetPercent)}%</span></div>`;
+    const calculation = `${details}; ${targetPercent}% × ${cad(fromCents(basisCents))} income received this month = ${cad(target)}`;
+    return `<div class="budget-row"><span>${definitions[row.category] ? term(row.category, "", calculation) : esc(row.category)}</span><div><div class="allowance-track ${tone}" role="progressbar" aria-label="${esc(row.category)} budget usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${width}" aria-valuetext="${esc(`${cad(actual)} used of ${cad(target)}${overLabel ? `; ${overLabel}, bar drains from the right as overage grows` : ""}`)}"><span style="width:${width}%"></span></div><div class="muted budget-figures" style="font-size:9px;margin-top:4px"><span>Month to date, ${monthLabel} 1–${elapsedDays}: ${cad(actual)}</span><span>Full month target: ${cad(target)}</span><span>Projected month end: ${cad(projection)}</span>${overLabel ? `<span class="overdue">${overLabel}</span>` : ""}</div></div><span class="progress-target">${esc(targetPercent)}%</span></div>`;
   });
   return `${rows.join("")}<div class="budget-summary"><strong>Plan total</strong><span>Month to date, ${monthLabel} 1–${elapsedDays}: ${cad(fromCents(totalActualCents))}</span><span>Full month target: ${cad(fromCents(plan.targetTotalCents))}</span><span>Projected month end: ${cad(fromCents(plan.projectedTotalCents))}</span></div>`;
 }
@@ -838,7 +850,7 @@ function overviewScreen() {
     </div>
     ${personalWantsMarkup(false)}
     <div class="grid content-grid"><section class="card chart-card"><div class="card-header"><div><h2>Net Worth History</h2><p>Household assets less liabilities · last 6 months</p></div><span class="pill green">Six-month view</span></div>${chartMarkup()}</section><section class="card breakdown-card"><div class="card-header"><div><h2>Assets Ownership</h2><p>One shared view, no double-counting</p></div><button class="button small" data-screen="balance">Details</button></div>${ownerBreakdown()}</section></div>
-    <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Monthly Plan</h2><p>Read-only summary · actuals are month-to-date and targets are full-month equivalents from expected pay (${budgetSplitLabel()}).</p></div><button class="button small" data-screen="budgeting">Open Budgeting</button></div>${budgetMarkup()}</section>${accountantMessagesMarkup()}</div>
+    <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Monthly Plan</h2><p>Read-only summary · targets are based on income received this month (${budgetSplitLabel()}).</p></div><button class="button small" data-screen="budgeting">Open Budgeting</button></div>${budgetMarkup()}</section>${accountantMessagesMarkup()}</div>
     <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>What's Ahead</h2><p>Due dates, overdue payments, statements, and expected paydays. Planning only; nothing is paid automatically.</p></div><button class="button small" data-screen="budgeting">Open schedule</button></div>${upcomingObligationsMarkup(12)}</section><section class="card section-card credit-score-summary"><div class="section-title-row"><div><h2>Credit Score</h2><p class="muted" style="font-size:11px;margin:5px 0 0">${latestScore.unavailable ? "No score or credit cards recorded" : latestScore.estimated ? "Estimate — not your official score" : `Latest recorded score · ${dateLabel(latestScore.date)}`}</p></div><button class="button small" data-screen="debts" data-credit-score="true">Details</button></div><div class="credit-score-value">${latestScore.score}<span>${latestScore.direction}</span></div></section></div>
     `;
 }
@@ -1173,7 +1185,7 @@ function cashflowScreen() {
     ${sectionCard("Money In", "Expected income is from the recurring schedule; received income is the actual ledger total.", `<div class="metric-list"><div class="metric-row"><span>Expected this month</span><strong>${cad(expectedThisMonth)}</strong></div><div class="metric-row"><span>Income received</span><strong>${cad(m.income)}</strong></div><div class="metric-row"><span>Expected pay dates remain planning-only</span><strong class="pill amber">Expected</strong></div>${payTransactions.map((transaction)=>`<div class="metric-row"><span>${esc(transaction.merchant)} · ${dateLabel(transaction.date)}<small>Assigned using the selected income split</small></span><strong>${Object.entries(transaction.payAllocationCents||{}).map(([share,cents])=>`${esc(share)} ${cad(fromCents(HouseholdMath.shareCents(cents,transaction.owner,view,jointShare)))}`).join(" · ")}</strong></div>`).join("")}</div>`)}
     <div class="grid stats-grid">${statCard("Safe-to-Spend", cad(m.safe), `${cad(m.liquidChecking)} chequing − ${cad(m.dueBeforePay)} near-term bills`, "◈", `${cad(m.liquidChecking)} − ${cad(m.dueBeforePay)} = ${cad(m.safe)}`)}${statCard(`Expected income · ${forecastDays} days`, cad(expectedIncome), "Not counted in current net worth", "↗", "Expected deposits are not yet cash")} ${statCard(`Bills due · ${forecastDays} days`, cad(bills), "Upcoming bills & statements", "↘", `${cad(bills)} expected payments`)}${statCard("Actual cash flow", cad(cashFlowNet), `${cad(m.income)} income − ${cad(m.expenses)} expenses`, "↔", `${cad(m.income)} − ${cad(m.expenses)} = ${cad(cashFlowNet)}`)}</div>
     <div class="grid content-grid"><section class="card section-card"><div class="card-header"><div><h2>Expected vs. actual timeline</h2><p>Actuals reconcile within ±3 days and ±15% of an expected amount</p></div><div class="heading-actions">${[30,60,90].map((days)=>`<button class="button small ${forecastDays===days?"primary":""}" data-forecast-days="${days}">${days} days</button>`).join("")}</div></div>${scheduleList(forecast.length, forecastDays)}</section><section class="card"><div class="card-header"><div><h2>Safe-to-spend</h2><p>Before your next payday</p></div></div><div class="asset-total">${cad(m.safe)}<small>Current chequing balance less bills due before payday</small></div><div class="metric-list"><div class="metric-row"><span>Liquid chequing balances</span><strong>${cad(m.liquidChecking)}</strong></div><div class="metric-row"><span>Upcoming scheduled bills</span><strong>− ${cad(m.dueBeforePay)}</strong></div><div class="metric-row"><span>${term("Safe-to-Spend", "", `${cad(m.liquidChecking)} − ${cad(m.dueBeforePay)} = ${cad(m.safe)}`)}</span><strong>${cad(m.safe)}</strong></div></div><div style="padding:0 20px 18px"><div class="notice">${term("Reconciliation", "", reconciliationCalculation)} Paydays and bills remain Expected until a matching bank transaction clears.</div></div></section></div>
-    <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Monthly budget targets</h2><p>${budgetSplitLabel()} split · based on estimated household take-home pay</p></div><button class="button small" data-action="budget">Customize targets</button></div>${budgetMarkup()}</section><section class="card"><div class="card-header"><div><h2>Fixed vs. variable</h2><p>All actual spending is included in one of these two groups.</p></div></div><div class="metric-list"><div class="metric-row"><span>${term("Gross vs. Net Income", "", `${cad(m.grossMonthly)} gross − ${cad(subtractMoney(m.grossMonthly,m.netMonthly))} estimated deductions = ${cad(m.netMonthly)} planned net deposits`)}</span><strong>${cad(m.income)} cleared net</strong></div><div class="metric-row"><span>${term("Fixed vs. Variable Expenses", "", `${cad(fixedExpenses)} fixed-style + ${cad(variableExpenses)} variable-style = ${cad(m.expenses)}`)}</span><strong>${cad(m.expenses)}</strong></div><div class="metric-row"><span>Fixed-style categories</span><strong>${cad(fixedExpenses)}</strong></div><div class="metric-row"><span>Variable-style categories</span><strong>${cad(variableExpenses)}</strong></div><div class="metric-row"><span>${term("Savings Rate", "", `${cad(subtractMoney(m.income,m.expenses))} ÷ ${cad(m.income)} = ${pct(m.savingsRate,1)}`)}</span><strong>${pct(m.savingsRate,1)}</strong></div></div></section></div>`;
+    <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Monthly budget targets</h2><p>${budgetSplitLabel()} split · based on income received this month</p></div><button class="button small" data-action="budget">Customize targets</button></div>${budgetMarkup()}</section><section class="card"><div class="card-header"><div><h2>Fixed vs. variable</h2><p>All actual spending is included in one of these two groups.</p></div></div><div class="metric-list"><div class="metric-row"><span>${term("Gross vs. Net Income", "", `${cad(m.grossMonthly)} gross − ${cad(subtractMoney(m.grossMonthly,m.netMonthly))} estimated deductions = ${cad(m.netMonthly)} planned net deposits`)}</span><strong>${cad(m.income)} cleared net</strong></div><div class="metric-row"><span>${term("Fixed vs. Variable Expenses", "", `${cad(fixedExpenses)} fixed-style + ${cad(variableExpenses)} variable-style = ${cad(m.expenses)}`)}</span><strong>${cad(m.expenses)}</strong></div><div class="metric-row"><span>Fixed-style categories</span><strong>${cad(fixedExpenses)}</strong></div><div class="metric-row"><span>Variable-style categories</span><strong>${cad(variableExpenses)}</strong></div><div class="metric-row"><span>${term("Savings Rate", "", `${cad(subtractMoney(m.income,m.expenses))} ÷ ${cad(m.income)} = ${pct(m.savingsRate,1)}`)}</span><strong>${pct(m.savingsRate,1)}</strong></div></div></section></div>`;
 }
 function ledgerScreen() {
   let transactions = visibleTransactions().filter((t) =>
@@ -1401,13 +1413,11 @@ function categoryGroup(category, merchant, classification) {
   return HouseholdMath.budgetCategoryFor(category, merchant, classification);
 }
 function categoryPlanModel() {
-  const payShares = Object.fromEntries(PAY_ALLOCATION_FIELDS.map(([key])=>[key,0]));
-  for(const transaction of state.transactions.filter((item)=>item.status==="Actual"&&item.type==="income"&&relevantOwner(item.owner)>0)){
-    const allocation=allocatePayCents(amountCents(transaction,"amount"));
-    for(const [key] of PAY_ALLOCATION_FIELDS){
-      payShares[key]+=HouseholdMath.shareCents(Number(allocation[key]||0),transaction.owner,view,jointShare);
-    }
-  }
+  const transactions = monthlyBudgetTransactions();
+  const incomeCents = monthlyBudgetIncomeCents(transactions);
+  const targetRows = HouseholdMath.calculateBudgetPlan(state.budget, incomeCents, {}, 1, 1).rows;
+  const payShares = Object.fromEntries(PAY_ALLOCATION_FIELDS.map(([key, category]) =>
+    [key, targetRows.find((row) => row.category === category)?.targetCents || 0]));
   const shareDollars = {
     Needs: payShares.Needs,
     Wants: payShares.Wants,
@@ -1416,8 +1426,7 @@ function categoryPlanModel() {
   };
   const weights = { ...Object.fromEntries(categoryPlanDefaults.map((row)=>[row.id,row.weight])), ...(state.categoryAllocations || {}) };
   const actual = Object.fromEntries(categoryPlanDefaults.map((row)=>[row.id,0]));
-  const incomeCents = Object.values(payShares).reduce((total, cents) => total + cents, 0);
-  for (const transaction of state.transactions.filter((item)=>item.status==="Actual" && relevantOwner(item.owner)>0)) {
+  for (const transaction of transactions) {
     if (transaction.type === "expense") {
       const splits = Array.isArray(transaction.splits) && transaction.splits.length ? transaction.splits : [{ category: transaction.category, amount: transaction.amount, classification: transaction.classification }];
       for (const split of splits) {
@@ -1452,7 +1461,7 @@ function categoryPlanMarkup() {
   const over = model.rows.filter((row)=>row.remainingCents<0);
   const body = `<div class="table-wrap"><table class="mobile-table"><thead><tr><th>Category / share</th><th>Allocation within share</th><th>Planned</th><th>Spent</th><th>Remaining</th><th></th></tr></thead><tbody>${model.rows.map((row)=>`<tr><td data-label="Category / share"><strong>${esc(row.id)}</strong><small>${esc(row.share)}</small></td><td data-label="Allocation within share"><input class="input category-plan-weight" type="number" min="0" max="100" step="0.01" value="${(row.weight/100).toFixed(2)}" data-category-id="${esc(row.id)}" aria-label="${esc(row.id)} allocation percent"></td><td data-label="Planned" class="amount">${cad(fromCents(row.plannedCents))}</td><td data-label="Spent" class="amount">${cad(fromCents(row.spentCents))}</td><td data-label="Remaining" class="amount ${row.remainingCents<0?"overdue":""}">${row.remainingCents<0?`Over by ${cad(fromCents(-row.remainingCents))}`:cad(fromCents(row.remainingCents))}</td><td data-label="Action">${row.remainingCents<0&&view==="Combined Household"?`<button class="table-action" data-action="budget-cover" data-category-id="${esc(row.id)}">Cover overage</button>`:""}</td></tr>`).join("")}</tbody></table></div><div class="classification-bulk"><button type="button" class="button primary" data-action="category-plan-save">Save category allocations</button><span class="muted">Share totals are based on ${cad(fromCents(model.incomeCents))} income received and reconcile to the cent.</span></div>`;
   const alerts = over.length ? `<div class="notice warning">${over.map((row)=>`${esc(row.id)} — over by ${cad(fromCents(-row.remainingCents))}`).join("<br>")}</div>` : "";
-  return sectionCard("Category plan", "Planned amounts are distributed within the five household shares. Needs/Wants food totals follow each item's Phase 3 mark.", `${alerts}${body}`);
+  return sectionCard("Category plan", "This month's received income is distributed within the five household shares. Needs/Wants food totals follow each item's mark.", `${alerts}${body}`);
 }
 function creditScoreScreen() {
   const entries = (state.creditScoreHistory || []).slice().sort((a, b) => b.date.localeCompare(a.date));
