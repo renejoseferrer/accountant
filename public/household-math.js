@@ -171,6 +171,56 @@
     return shareCents(grossCents - refunds, transaction.owner, view, jointShare);
   }
 
+  function personalWantsAllowances(state, startDate, endDate) {
+    const result = Object.fromEntries(["Partner A", "Partner B"].map((owner) =>
+      [owner, { topups: 0, spending: 0, periodTopups: 0, periodSpending: 0 }]));
+    const accounts = state.accounts || [];
+    const receipts = state.groceryReceipts || [];
+    for (const transaction of state.transactions || []) {
+      if (transaction.status !== "Actual" || !transaction.date || transaction.date > endDate) continue;
+      if (transaction.receiptMatchRole === "bank-record") {
+        const duplicate = receipts.find((receipt) =>
+          (receipt.id === transaction.receiptId || receipt.matchedTransactionId === transaction.id) &&
+          receipt.expenseTransactionId !== transaction.id &&
+          (state.transactions || []).some((item) => item.id === receipt.expenseTransactionId && item.status === "Actual"));
+        if (duplicate) continue;
+      }
+      const inPeriod = Boolean(startDate && transaction.date >= startDate);
+      if (transaction.type === "income" && Number.isSafeInteger(transaction.payAllocationCents?.Wants)) {
+        const wants = transaction.payAllocationCents.Wants;
+        const first = roundDivision(wants, 2);
+        for (const [owner, amount] of [["Partner A", first], ["Partner B", wants - first]]) {
+          result[owner].topups += amount;
+          if (inPeriod) result[owner].periodTopups += amount;
+        }
+      }
+      if (transaction.type !== "expense") continue;
+      const receipt = receipts.find((item) => item.expenseTransactionId === transaction.id || item.id === transaction.receiptId);
+      const accountId = transaction.accountId || receipt?.accountId;
+      const account = accountId ? accounts.find((item) => item.id === accountId) :
+        accounts.find((item) => item.name === transaction.account && item.owner === transaction.owner);
+      const owner = account?.owner || transaction.owner;
+      const total = centsFor(transaction, "amount");
+      const splits = Array.isArray(transaction.splits) && transaction.splits.length &&
+        transaction.splits.reduce((sum, item) => sum + centsFor(item, "amount"), 0) === total ? transaction.splits : null;
+      const items = splits || [transaction];
+      for (const item of items) {
+        if (item.classification !== "Wants") continue;
+        const gross = centsFor(item, "amount");
+        const refund = Math.max(0, Math.min(gross, Number(item.refundedCents) || 0));
+        const net = gross - refund;
+        const first = owner === "Joint" ? roundDivision(net, 2) : owner === "Partner A" ? net : 0;
+        const second = owner === "Joint" ? net - first : owner === "Partner B" ? net : 0;
+        for (const [partner, amount] of [["Partner A", first], ["Partner B", second]]) {
+          result[partner].spending += amount;
+          if (inPeriod) result[partner].periodSpending += amount;
+        }
+      }
+    }
+    for (const values of Object.values(result)) values.balance = values.topups - values.spending;
+    return result;
+  }
+
   function calculateLedger(state, view = "Combined Household", jointShare = 50) {
     const incomeByCategory = {};
     const expensesByCategory = {};
@@ -287,6 +337,7 @@
     calculateLedger,
     countsTowardSpending,
     calculateBudgetPlan,
+    personalWantsAllowances,
     allocateBasisPointCents,
     budgetCategoryFor,
     centsFor,
