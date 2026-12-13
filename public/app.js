@@ -119,9 +119,11 @@ function readPageRoute() {
 function navigateTo(nextScreen, subpage = "overview") {
   const route = Object.entries(pageRoutes).find(([, value]) => value[0] === nextScreen && value[1] === subpage);
   if (!route) return;
+  const changed = location.pathname !== route[0];
   if (location.pathname !== route[0]) history.pushState(null, "", route[0]);
   readPageRoute();
   render();
+  if (changed) window.scrollTo(0, 0);
 }
 async function restoreRequest(step, input) {
   let response;
@@ -175,7 +177,8 @@ function extractBackup(buffer) {
   return backup;
 }
 readPageRoute();
-window.addEventListener("popstate", () => { readPageRoute(); modal = ""; render(); });
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+window.addEventListener("popstate", () => { readPageRoute(); modal = ""; render(); window.scrollTo(0, 0); });
 let view = readPreference("accountant-view", "Combined Household");
 let jointShare = Math.min(100, Math.max(0, Number(readPreference("accountant-joint-share", "50")) || 0));
 let learning = readPreference("accountant-learning", "true") !== "false";
@@ -700,6 +703,7 @@ function pageHeading(eyebrow, title, subtitle, actions = "") {
   return `<div class="page-heading"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1><p class="subtitle">${subtitle}</p></div><div class="heading-actions">${actions}</div></div>`;
 }
 function cardTitle(title) {
+  if (title.toLowerCase() === "how the snowball rolls") return "How the Snowball Rolls";
   return title.replace(/(^|[\s/–—-])([a-z])/g, (_, boundary, letter) => boundary + letter.toUpperCase());
 }
 function statCard(label, value, note, symbol, live, tone = "") {
@@ -707,7 +711,7 @@ function statCard(label, value, note, symbol, live, tone = "") {
   return `<article class="card stat-card"><div class="stat-top"><span>${labelMarkup}</span><span class="stat-symbol">${symbol}</span></div><div class="stat-value ${tone}">${value}</div><div class="stat-foot">${note}</div></article>`;
 }
 function sectionCard(title, subtitle, body, extra = "") {
-  return `<section class="card section-card"><div class="section-title-row"><div><h2>${esc(cardTitle(title))}</h2>${subtitle ? `<p class="muted" style="font-size:11px;margin:5px 0 0">${subtitle}</p>` : ""}</div>${extra}</div>${body}</section>`;
+  return `<section class="card section-card"><div class="section-title-row"><div><h2>${esc(cardTitle(title))}</h2>${subtitle ? `<p class="muted" style="font-size:11px;margin:5px 0 0">${subtitle}</p>` : ""}</div>${extra}</div><div class="section-body">${body}</div></section>`;
 }
 function chartMarkup(value = metrics().netWorth) {
   const history = state.history;
@@ -736,7 +740,7 @@ function ownerBreakdown() {
 }
 function transactionRow(t) {
   const signed = t.type === "income" ? "+" : t.type === "expense" ? "−" : "";
-  const badge = t.type === "transfer" ? `<span class="pill">${esc(t.category === "Debt repayment" ? "Debt repayment · neutral" : t.category === "Investment contribution" ? "Investment · neutral" : t.category === "General savings" ? "General savings · neutral" : t.category === "Card credit" ? "Card credit · neutral" : "Internal transfer · neutral")}</span>` : t.type === "income" ? `<span class="pill green">Income</span>` : Array.isArray(t.splits) && t.splits.length ? `<span class="pill">${esc(t.splits.map((split)=>split.category).join(" + "))}</span>` : `<span class="pill">${esc(t.category)}</span>`;
+  const badge = t.type === "transfer" ? `<span class="pill">${esc(t.category === "Debt repayment" ? "Debt repayment · neutral" : t.category === "Investment contribution" ? "Investment · neutral" : t.category === "General savings" ? "General savings · neutral" : t.category === "Card credit" ? "Card credit · neutral" : "Internal transfer · neutral")}</span>` : t.type === "income" ? `<span class="pill green">Income</span>` : Array.isArray(t.splits) && t.splits.length ? `<span class="pill">${esc([...new Set(t.splits.map((split)=>split.category))].join(" + "))}</span>` : `<span class="pill">${esc(t.category)}</span>`;
   const linkedReceipt = receiptForTransaction(t);
   const receiptAction = linkedReceipt ? `<button class="table-action" type="button" data-view-receipt="${esc(linkedReceipt.id)}">Items / proof</button>` : "";
   const wantAction = !linkedReceipt && t.type === "expense" && t.status === "Actual" &&
@@ -758,7 +762,7 @@ function transactionRow(t) {
     : t.manual && t.type !== "transfer"
       ? `<button type="button" class="table-action" data-edit-transaction="${esc(t.id)}">Edit</button>${t.type==="income"?`<button type="button" class="table-action" data-action="transaction-delete" data-transaction-id="${esc(t.id)}">Remove</button>`:""}`
       : "";
-  return `<tr><td data-label="Date">${dateLabel(t.date)}</td><td data-label="Merchant"><div class="merchant-cell"><span class="merchant-icon">${esc(iconFor(t.merchant))}</span><span>${esc(t.merchant)}${t.mcc ? `<small class="muted" style="display:block;font-weight:400;margin-top:3px">MCC ${esc(t.mcc)}</small>` : ""}${classSummary}${payShares}</span></div></td><td data-label="Category">${badge} ${review}</td><td data-label="Owner">${esc(displayName(t.owner))}</td><td data-label="Account">${esc(t.account)}</td><td data-label="Amount" class="amount">${signed}${cad(t.shownAmount ?? t.amount, 2)}</td><td data-label="Actions">${manualActions}${receiptAction}${wantAction}<button type="button" class="table-action" data-split="${esc(t.id)}">Split</button>${importRemove}</td></tr>`;
+  return `<tr><td data-label="Date">${dateLabel(t.date)}</td><td data-label="Merchant"><div class="merchant-cell"><span class="merchant-icon">${esc(iconFor(t.merchant))}</span><span>${esc(t.merchant)}${t.mcc ? `<small class="muted" style="display:block;font-weight:400;margin-top:3px">MCC ${esc(t.mcc)}</small>` : ""}${classSummary}${payShares}</span></div></td><td data-label="Category">${badge} ${review}</td><td data-label="Owner">${esc(displayName(t.owner))}</td><td data-label="Account">${esc(t.account)}</td><td data-label="Amount" class="amount">${signed}${cad(t.shownAmount ?? t.amount, 2)}</td><td data-label="Actions"><div class="action-row">${manualActions}${receiptAction}${wantAction}<button type="button" class="table-action" data-split="${esc(t.id)}">Split</button>${importRemove}</div></td></tr>`;
 }
 function allocatePayCents(amountValueCents) {
   const shares = PAY_ALLOCATION_FIELDS.map(([label, category]) => {
@@ -781,7 +785,7 @@ function recentTransactions(limit = 5, filter = () => true) {
   return rows.map(transactionRow).join("");
 }
 function tableHeader(headers) {
-  return `<thead><tr>${headers.map((header) => `<th>${definitions[header] ? term(header, "", `${esc(header)} values are shown in the active household view.`) : esc(header)}</th>`).join("")}</tr></thead>`;
+  return `<thead><tr>${headers.map((header) => `<th${["Amount", "Balance"].includes(header) ? ' class="amount-heading"' : ""}>${definitions[header] ? term(header, "", `${esc(header)} values are shown in the active household view.`) : esc(header)}</th>`).join("")}</tr></thead>`;
 }
 function ledgerTableHeader(headers) {
   const keys = ["date", "merchant", "category", "owner", "account", "amount", null];
@@ -792,7 +796,7 @@ function ledgerTableHeader(headers) {
     const icon = direction === "asc" ? " ↑" : direction === "desc" ? " ↓" : "";
     const label = definitions[header] ? `<span class="term-label">${esc(header)}</span>` : esc(header);
       const info = definitions[header] ? `<span class="term" tabindex="0" data-term="${esc(header)}"><span class="term-info" aria-label="Learn about ${esc(header)}">i</span><span class="popover" role="tooltip"><span class="popover-title">${esc(header)}</span><p>${esc(definitions[header][0])}</p><div class="formula">${esc(definitions[header][1])}</div><div class="your-calc">Your Calculation: ${esc(header)} is calculated from the selected view's recorded transactions.</div><span class="benchmark">${esc(definitions[header][2])}</span></span></span>` : "";
-    return `<th><button class="sort-header" type="button" data-sort="${key}" aria-label="Sort by ${esc(header)}">${label}${icon}</button>${info}</th>`;
+    return `<th${key === "amount" ? ' class="amount-heading"' : ""}><button class="sort-header" type="button" data-sort="${key}" aria-label="Sort by ${esc(header)}">${label}${icon}</button>${info}</th>`;
   }).join("")}</tr></thead>`;
 }
 function ratioCard(title, value, note, calculation) {
@@ -852,9 +856,9 @@ function budgetMarkup() {
         ? `${cad(actual)} in line items and transactions marked Wants`
         : `${cad(actual)} recorded ${row.category.toLowerCase()} activity`;
     const calculation = `${details}; ${targetPercent}% × ${cad(fromCents(basisCents))} income received this month = ${cad(target)}`;
-    return `<div class="budget-row"><span>${definitions[row.category] ? term(row.category, "", calculation) : esc(row.category)}</span><div><div class="allowance-track ${tone}" role="progressbar" aria-label="${esc(row.category)} budget usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${width}" aria-valuetext="${esc(`${cad(actual)} used of ${cad(target)}${overLabel ? `; ${overLabel}, bar drains from the right as overage grows` : ""}`)}"><span style="width:${width}%"></span></div><div class="muted budget-figures" style="font-size:9px;margin-top:4px"><span>Month to date, ${monthLabel} 1–${elapsedDays}: ${cad(actual)}</span><span>Full month target: ${cad(target)}</span><span>Projected month end: ${cad(projection)}</span>${overLabel ? `<span class="overdue">${overLabel}</span>` : ""}</div></div><span class="progress-target">${esc(targetPercent)}%</span></div>`;
+    return `<div class="budget-row"><span>${definitions[row.category] ? term(row.category, "", calculation) : esc(row.category)}</span><div><div class="allowance-track ${tone}" role="progressbar" aria-label="${esc(row.category)} budget usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${width}" aria-valuetext="${esc(`${cad(actual)} used of ${cad(target)}${overLabel ? `; ${overLabel}, bar drains from the right as overage grows` : ""}`)}"><span style="width:${width}%"></span></div><div class="muted budget-figures"><span>Month to date, ${monthLabel} 1–${elapsedDays}: ${cad(actual)}</span><span>Full month target: ${cad(target)}</span><span>Projected month end: ${cad(projection)}</span>${overLabel ? `<span class="overdue">${overLabel}</span>` : ""}</div></div><span class="progress-target">${esc(targetPercent)}%</span></div>`;
   });
-  return `${rows.join("")}<div class="budget-summary"><strong>Plan total</strong><span>Month to date, ${monthLabel} 1–${elapsedDays}: ${cad(fromCents(totalActualCents))}</span><span>Full month target: ${cad(fromCents(plan.targetTotalCents))}</span><span>Projected month end: ${cad(fromCents(plan.projectedTotalCents))}</span></div>`;
+  return `${rows.join("")}<div class="budget-row budget-summary"><strong>Plan Total</strong><div class="budget-figures"><span>Month to date, ${monthLabel} 1–${elapsedDays}: ${cad(fromCents(totalActualCents))}</span><span>Full month target: ${cad(fromCents(plan.targetTotalCents))}</span><span>Projected month end: ${cad(fromCents(plan.projectedTotalCents))}</span></div></div>`;
 }
 function budgetSplitLabel() {
   return state.budget.map((item)=>String(Number(item.target))).join(" / ");
@@ -917,7 +921,7 @@ function accountTable(accounts) {
     const details = a.kind === "liability"
       ? `${String(a.apr || "0.00")}% APR · due ${a.dueDay ? `day ${a.dueDay}` : a.dueDate ? dateLabel(a.dueDate) : "not set"}${/credit card/i.test(a.accountType || "") ? ` · statement ${a.statementDate ? dateLabel(a.statementDate) : "not set"}` : ""}${a.paymentMethod?` · ${a.paymentMethod==="automatic"?"automatic":"by hand"}`:""}`
       : a.kind === "investment" ? `ACB ${cad(sharedAmount(a.acb || 0, a.owner))}` : `•••• ${esc(a.last4 || "—")}`;
-    return `<tr><td data-label="Account"><div class="merchant-cell"><span class="merchant-icon">${a.kind === "liability" ? "↘" : a.kind === "investment" ? "◉" : "▣"}</span><strong>${esc(a.name)}</strong>${a.closed?`<span class="pill">Closed</span>`:""}</div></td><td data-label="Institution">${esc(a.institution)}</td><td data-label="Owner">${esc(displayName(a.owner))}</td><td data-label="Type"><span class="pill">${a.kind === "liability" ? term("Credit Card / Loan", "", `${cad(a.shownBalance)} × ${String(a.apr || "0.00")}% ÷ 12 ≈ ${cad(monthlyInterest)} estimated monthly interest; ${minimumLabel}`, { label: typeLabel }) : esc(typeLabel)}</span></td><td data-label="Balance" class="amount">${cad(a.shownBalance)}</td><td data-label="Details">${details}</td><td data-label="Actions"><button class="table-action" data-edit-account="${esc(a.id)}">Edit</button><button class="table-action" data-action="account-close" data-account-id="${esc(a.id)}">${a.closed?"Reopen":"Close"}</button><button class="table-action" data-action="account-remove" data-account-id="${esc(a.id)}">Remove</button></td></tr>`;
+    return `<tr><td data-label="Account"><div class="merchant-cell"><span class="merchant-icon">${a.kind === "liability" ? "↘" : a.kind === "investment" ? "◉" : "▣"}</span><strong>${esc(a.name)}</strong>${a.closed?`<span class="pill">Closed</span>`:""}</div></td><td data-label="Institution">${esc(a.institution)}</td><td data-label="Owner">${esc(displayName(a.owner))}</td><td data-label="Type"><span class="pill">${a.kind === "liability" ? term("Credit Card / Loan", "", `${cad(a.shownBalance)} × ${String(a.apr || "0.00")}% ÷ 12 ≈ ${cad(monthlyInterest)} estimated monthly interest; ${minimumLabel}`, { label: typeLabel }) : esc(typeLabel)}</span></td><td data-label="Balance" class="amount">${cad(a.shownBalance)}</td><td data-label="Details">${details}</td><td data-label="Actions"><div class="action-row"><button class="table-action" data-edit-account="${esc(a.id)}">Edit</button><button class="table-action" data-action="account-close" data-account-id="${esc(a.id)}">${a.closed?"Reopen":"Close"}</button><button class="table-action" data-action="account-remove" data-account-id="${esc(a.id)}">Remove</button></div></td></tr>`;
   }).join("")}</tbody></table></div>`;
 }
 function scheduleList(limit = 20, days = null) {
@@ -927,7 +931,7 @@ function scheduleList(limit = 20, days = null) {
 function recurringBillsMarkup() {
   const bills=(state.schedule||[]).filter((item)=>item.type==="bill"&&relevantOwner(item.owner)>0);
   if(!bills.length)return `<div class="empty-state">No repeating bills have been added.</div>`;
-  return `<div class="metric-list">${bills.map((bill)=>{
+  return `<div class="metric-list obligation-list repeating-bills">${bills.map((bill)=>{
     const account=state.accounts.find((item)=>item.id===bill.paidFromAccountId);
     const label=bill.active===false?"Ended":`${bill.fixedVariable||"Not marked"} · ${bill.paymentMethod==="automatic"?"Automatic withdrawal":bill.paymentMethod==="manual"?"Paid by hand":"Payment method not set"}`;
     return `<div class="metric-row ${bill.active===false?"muted":""}"><span><strong>${esc(bill.name)}</strong><small>${dateLabel(bill.date)} · day ${bill.dueDay||new Date(`${bill.date}T12:00:00Z`).getUTCDate()} · ${esc(displayName(bill.owner))} · ${esc(account?.name||"Paying account not set")}</small></span><span>${cad(sharedAmount(bill.amount,bill.owner))}</span><span class="pill ${bill.active===false?"":"amber"}">${esc(label)}</span><span><button class="table-action" data-edit-schedule="${esc(bill.id)}">Edit</button>${bill.active===false?"":`<button class="table-action" data-action="schedule-end" data-schedule-id="${esc(bill.id)}">End bill</button>`}</span></div>`;
@@ -987,7 +991,7 @@ function upcomingObligations() {
 function upcomingObligationsMarkup(limit=20) {
   const rows=upcomingObligations().slice(0,limit);
   if(!rows.length)return `<div class="empty-state">No payments or paydays are due in the next 30 days.</div>`;
-  return `<div class="metric-list">${rows.map((item)=>{
+  return `<div class="metric-list obligation-list">${rows.map((item)=>{
     const days=dayDiff(item.date);
     const status=item.kind==="statement"?"Statement date":item.kind==="income"?"Expected":item.paid?"Paid this month":days<0?"Overdue":days<=5?"Due soon":"Upcoming";
     const account=state.accounts.find((entry)=>entry.id===item.accountId);
@@ -1540,7 +1544,7 @@ function creditScoreScreen() {
     const limitCents = toCents(account.shownLimit ?? sharedAmount(account.limit || 0, account.owner));
     const balanceCents = toCents(account.shownBalance);
     const utilization = limitCents ? balanceCents / limitCents * 100 : 0;
-    return `<div class="metric-row"><span><strong>${esc(account.name)}</strong><small>${cad(account.shownBalance)} of ${cad(fromCents(limitCents))} · ${utilization.toFixed(1)}% used</small><div class="progress ${utilization > 30 ? "over" : ""}"><span style="width:${Math.min(100, utilization)}%"></span></div><small>30% line: ${cad(fromCents(Math.round(limitCents * .3)))}</small></span><strong>${utilization.toFixed(1)}%</strong></div>`;
+    return `<div class="metric-row utilization-row"><span><strong>${esc(account.name)}</strong><small>${cad(account.shownBalance)} of ${cad(fromCents(limitCents))} · ${utilization.toFixed(1)}% used</small><span class="progress utilization-progress ${utilization > 30 ? "over" : ""}"><span style="width:${Math.min(100, utilization)}%"></span></span><small>30% line: ${cad(fromCents(Math.round(limitCents * .3)))}</small></span><strong>${utilization.toFixed(1)}%</strong></div>`;
   }).join("");
   const reminderRows = creditCardReminders(30);
   return `${pageHeading("Track what lenders may see", "Credit Score", "Record a score or review a clearly-labelled estimate. Estimates are not official credit scores.")}
