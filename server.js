@@ -912,6 +912,9 @@ const server = http.createServer((req, res) => requestContext.run({}, async () =
           }
           state.categoryAllocations = values;
         }
+        if (update.categoryPlanPercentages !== undefined) {
+          Workspace.saveCategoryPlanPercentages(state, update.categoryPlanPercentages);
+        }
         if (update.categoryBudgetAdjustments !== undefined) {
           const values = update.categoryBudgetAdjustments;
           if (!values || typeof values !== "object" || Object.values(values).some((value) => !Number.isSafeInteger(value)) ||

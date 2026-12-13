@@ -30,7 +30,7 @@ Vercel Functions are stateless, so the deployed app stores household state in Ne
 
 The database connection string is used only by the Vercel Function, and writes use a version check to reduce concurrent updates. Use separate Neon branches or projects for preview deployments if you do not want them sharing household data.
 
-The Vercel deployment supports CSV imports and the rest of the shared household workflows. Plaid bank linking is intentionally disabled in the Vercel adapter until its access tokens can be stored securely in a persistent server-side connection table. Secure and configure your deployment before entering financial or identity information.
+Plaid bank linking is intentionally disabled in the Vercel adapter until its access tokens can be stored securely in a persistent server-side connection table. Secure and configure your deployment before entering financial or identity information.
 
 ## Install on phones
 
@@ -43,13 +43,13 @@ It also continues to work as a normal website on desktop and mobile browsers.
 
 ## Data connections
 
-- CSV imports accept Date, Description/Merchant, and Amount columns, or separate Debit and Credit columns. Imports are deduplicated using transaction date, amount, account last four digits, and transaction type.
+- Bank-file import controls are not shown in the interface; existing imported transactions remain in the book.
 - The app has no built-in chat. Muse is used outside the app; the dashboard keeps its written financial explanations.
-- The local Node server has optional Plaid Link endpoints; the Vercel adapter currently directs users to CSV import instead.
+- The local Node server has optional Plaid Link endpoints; the Vercel adapter does not enable bank linking.
 
 ## Phase 1 accuracy notes
 
-- The app reports bank sync as not connected unless the server has Plaid credentials configured. CSV import remains available; the account manager is separate from the Plaid connection dialog.
+- The app reports bank sync as not connected unless the server has Plaid credentials configured. The account manager is separate from the Plaid connection dialog.
 - Household date defaults use the `America/Edmonton` time zone.
 - Money records carry integer-cent values for calculations and CAD amounts display two decimal places. Interest rates and percentages are stored as fixed two-decimal strings.
 - Cash flow totals and category breakdowns use the same cent-based calculation, with joint amounts split by the selected household view.
@@ -63,10 +63,10 @@ Expected paydays and bills remain separate from actual balances. The app include
 - Each main tab and subtab has a shareable page address. Refresh and browser back/forward keep the selected page, and sign-in continues to the requested address.
 - Settings downloads a full ZIP backup containing the book, CSV, and receipt files; passcode credentials are excluded. Restore previews the copy and current counts, requires the current workspace passcode, and replaces the book only if it has not changed since the preview. It keeps current passcodes and adds a restore entry to the changes list. Older CSV-and-receipts-only downloads cannot be restored. Keep backup files private: they contain financial records and receipt images.
 - Restore uploads a temporary copy in parts; production keeps temporary upload parts in a separate database table and removes completed uploads. Expired uploads are removed when another restore starts. The database role must be able to create that table on first use, or an administrator can create it using the updated `neon/schema.sql`. A full backup's restore payload is limited to 128 MB.
-- Add received pay in Budgeting or Smart Ledger. Choose the usual configured split, all to general savings, or five custom amounts that must add up to the income. Allocations are stored as integer cents and existing income allocations are retained. The category plan and pay-period pace use the current configured budget shares as planning targets; recorded pay assignments remain visible in the ledger.
+- Add received pay in Budgeting or Smart Ledger. Choose the usual configured split, all to general savings, or five custom amounts that must add up to the income. Allocations are stored as integer cents and existing income allocations are retained. Pay-period pace uses the configured budget shares; the category plan derives its initial allocations from those shares and can then be customized separately.
 - Personal wants allowances are calculated from recorded wants allocations and want-marked purchases, net of recorded returns, without changing accounts. Both partners share each pay's wants allocation equally. Each want may be attributed to either partner or Shared; Shared is divided equally, with an odd cent going to Partner A. Untagged items continue to use the paying account's owner. Tags can be changed in Items / proof or the ledger without changing account balances. Overview and Budgeting show usage bars; an overspent bar drains from the right as overspending grows. Budgeting also shows current-period activity and each partner's latest 10 attributed wants, net of returns. Income without a recorded wants allocation adds nothing.
 - Repeating bills can name an open cash or debt account, including a credit card, as the paying account. Smart Ledger's Purchases & bills card sums the expense rows currently shown before returns; filters change that total.
-- Edit category allocations from Budgeting. Each group must total 100%; covering an overage previews the source and resulting planned amounts, prefers the same share, and records the confirmed change without increasing the total plan.
+- Edit category allocations from Budgeting as percentages of monthly income; together they must total 100%. Existing share-based allocations and adjustments are merged for display until new category allocations are saved. Covering an overage previews the source and resulting planned amounts and records the confirmed change without increasing the total plan.
 - When a receipt item is marked against a high-confidence needs/wants suggestion, confirm the exception before saving; the selected mark and the reason are recorded in Changes by your accountant.
 - Tax, deposits, recycling and environmental fees, bag fees, and negative savings lines remain part of the receipt as recorded.
 - Credit Score is a history and planning view, not a bureau connection. Its estimate is explicitly labeled unofficial; recorded scores can be entered manually.
@@ -76,7 +76,7 @@ Expected paydays and bills remain separate from actual balances. The app include
 - Smart Ledger can record, edit, and remove neutral manual transfers between distinct open cash or investment accounts. Debt payments use the separate debt-payment entry.
 - Manually entered debt payments can be edited or removed from the ledger. Changes reverse the original cash and debt effects before applying an edit; removal restores both balances.
 - Itemized expenses support negative Savings / discount lines. Ordinary item prices remain non-negative, and all lines must sum to the receipt total.
-- Saved receipt proof is marked manually as matched or not matched to a bank file. CSV imports remain available, but receipt suggestions and bank-amount mismatch reviews are not generated.
+- Saved receipt proof is marked manually as matched or not matched to a bank file; receipt suggestions and bank-amount mismatch reviews are not generated.
 - Receipt OCR corrections to a detected store or item category are remembered for later scans; receipt categories can also be applied to every line at once. The item total must still agree with the receipt total before saving.
 - Changes by your accountant are shown newest first, with older entries available through Show more. Status messages remain dismissible and stay visible for up to 10 seconds.
 - Close an account to exclude its balance from current totals while preserving linked history. Removing an account removes its balance but keeps linked records as history; those records can no longer adjust the removed account.

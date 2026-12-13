@@ -117,6 +117,7 @@ h3 { font:700 13px Manrope; margin:0; }
 .owner-row strong { color:#35453b; font-size:11px; }
 .section-card { margin-bottom:17px; overflow:hidden; }
 .section-title-row { display:flex; justify-content:space-between; align-items:center; padding:18px 20px 13px; }
+.card .card-header h2, .card .section-title-row h2 { text-transform:capitalize; }
 .table-wrap { width:100%; overflow-x:auto; }
 table { width:100%; border-collapse:collapse; text-align:left; white-space:nowrap; }
 .ledger-table-wrap { overflow-x:visible; }

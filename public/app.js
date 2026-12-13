@@ -178,7 +178,7 @@ let toastTimer;
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 const displayName = (identity) => profileNames[identity] || identity;
 function labelOwnerOptions(root) {
-  root.querySelectorAll("select[name='owner'] option, #ownerFilter option, #viewSelect option, #csvOwner option").forEach((option) => {
+  root.querySelectorAll("select[name='owner'] option, #ownerFilter option, #viewSelect option").forEach((option) => {
     const value = option.value;
     if (value === "Partner A" || value === "Partner B") {
       option.value = value;
@@ -666,18 +666,21 @@ function loginMarkup() {
 
 function shellMarkup() {
   const active = navItems.find((item) => item[0] === screen);
-  return `<div class="app-shell ${learning ? "" : "learning-off"}"><aside class="sidebar" id="sidebar"><div class="brand"><img class="brand-mark" src="/icons/ferrer-shield-192.png" alt=""><div><div class="brand-name">Ferrer Accounting &amp; Finance</div><div class="brand-subtitle">Every cent accounted for</div></div></div><div class="nav-label">Your finances</div><nav class="nav-list">${navItems.map(([id, label, icon]) => `<button class="nav-link ${screen === id ? "active" : ""}" data-screen="${id}"><span class="nav-icon">${icon}</span>${label}</button>`).join("")}</nav><div class="sidebar-bottom"><div class="sync-card"><div class="sync-heading"><span class="sync-dot offline"></span> Import a bank file</div><p>Bring in transactions from a bank file (CSV).</p><button class="button small" data-modal="import">Import CSV</button></div><div class="user-chip"><span class="avatar">${signedInUser.slice(-1)}</span><div class="user-meta"><div class="user-name">${esc(displayName(signedInUser))}</div><div class="user-home">${esc(state.household)}</div></div><button class="button small" data-action="logout" title="Sign out">↗</button></div></div></aside><main class="main-area"><header class="topbar"><div class="crumbs"><button class="mobile-menu" data-action="menu" aria-label="Open menu">☰</button><span>Workspace</span><span>›</span><strong>${esc(active[1])}</strong></div><div class="topbar-right"><button class="learn-toggle ${learning ? "on" : ""}" data-action="learning"><span>Learning underlines</span><span class="toggle-track"></span></button><select class="view-select" id="viewSelect" aria-label="Choose financial view">${["Combined Household", "Partner A Only", "Partner B Only"].map((item) => `<option ${view === item ? "selected" : ""}>${item}</option>`).join("")}</select></div></header><div class="content" id="pageContent"></div></main></div>${modal ? modalMarkup() : ""}`;
+  return `<div class="app-shell ${learning ? "" : "learning-off"}"><aside class="sidebar" id="sidebar"><div class="brand"><img class="brand-mark" src="/icons/ferrer-shield-192.png" alt=""><div><div class="brand-name">Ferrer Accounting &amp; Finance</div><div class="brand-subtitle">Every cent accounted for</div></div></div><div class="nav-label">Your finances</div><nav class="nav-list">${navItems.map(([id, label, icon]) => `<button class="nav-link ${screen === id ? "active" : ""}" data-screen="${id}"><span class="nav-icon">${icon}</span>${label}</button>`).join("")}</nav><div class="sidebar-bottom"><div class="user-chip"><span class="avatar">${signedInUser.slice(-1)}</span><div class="user-meta"><div class="user-name">${esc(displayName(signedInUser))}</div><div class="user-home">${esc(state.household)}</div></div><button class="button small" data-action="logout" title="Sign out">↗</button></div></div></aside><main class="main-area"><header class="topbar"><div class="crumbs"><button class="mobile-menu" data-action="menu" aria-label="Open menu">☰</button><span>Workspace</span><span>›</span><strong>${esc(active[1])}</strong></div><div class="topbar-right"><button class="learn-toggle ${learning ? "on" : ""}" data-action="learning"><span>Learning underlines</span><span class="toggle-track"></span></button><select class="view-select" id="viewSelect" aria-label="Choose financial view">${["Combined Household", "Partner A Only", "Partner B Only"].map((item) => `<option ${view === item ? "selected" : ""}>${item}</option>`).join("")}</select></div></header><div class="content" id="pageContent"></div></main></div>${modal ? modalMarkup() : ""}`;
 }
 
 function pageHeading(eyebrow, title, subtitle, actions = "") {
   return `<div class="page-heading"><div><div class="eyebrow">${eyebrow}</div><h1>${title}</h1><p class="subtitle">${subtitle}</p></div><div class="heading-actions">${actions}</div></div>`;
 }
+function cardTitle(title) {
+  return title.replace(/(^|[\s/–—-])([a-z])/g, (_, boundary, letter) => boundary + letter.toUpperCase());
+}
 function statCard(label, value, note, symbol, live, tone = "") {
-  const labelMarkup = definitions[label] ? term(label, "", live) : esc(label);
+  const labelMarkup = definitions[label] ? term(label, "", live, { label: cardTitle(label) }) : esc(cardTitle(label));
   return `<article class="card stat-card"><div class="stat-top"><span>${labelMarkup}</span><span class="stat-symbol">${symbol}</span></div><div class="stat-value ${tone}">${value}</div><div class="stat-foot">${note}</div></article>`;
 }
 function sectionCard(title, subtitle, body, extra = "") {
-  return `<section class="card section-card"><div class="section-title-row"><div><h2>${title}</h2>${subtitle ? `<p class="muted" style="font-size:11px;margin:5px 0 0">${subtitle}</p>` : ""}</div>${extra}</div>${body}</section>`;
+  return `<section class="card section-card"><div class="section-title-row"><div><h2>${esc(cardTitle(title))}</h2>${subtitle ? `<p class="muted" style="font-size:11px;margin:5px 0 0">${subtitle}</p>` : ""}</div>${extra}</div>${body}</section>`;
 }
 function chartMarkup(value = metrics().netWorth) {
   const history = state.history;
@@ -841,7 +844,7 @@ function overviewScreen() {
   const currentLiabilities = amount(liabilities.filter((account) => /credit card/i.test(account.accountType || "")));
   const longTermLiabilities = subtractMoney(m.debt, currentLiabilities);
   const latestScore = latestCreditScore();
-  return `${pageHeading(todayLabel, `Good evening, ${esc(displayName(signedInUser))}.`, "Here’s your household money at a glance.", `<button class="button" data-modal="import">Import statement</button>`)}
+  return `${pageHeading(todayLabel, `Good evening, ${esc(displayName(signedInUser))}.`, "Here’s your household money at a glance.")}
     <div class="grid stats-grid">
       ${statCard("Net Worth", cad(m.netWorth), state.history.length ? "Assets less liabilities" : "No history recorded yet", "↗", `${cad(m.assets)} − ${cad(m.debt)} = ${cad(m.netWorth)}`)}
       ${statCard("Liquid Assets", cad(m.liquid), "Available across chequing & savings", "◉", `${cad(m.liquid)} in cash accounts`)}
@@ -869,7 +872,7 @@ function balanceScreen() {
   const assetParts = `${cad(amount(accounts.filter((a) => a.kind === "cash")))} liquid + ${cad(amount(accounts.filter((a) => a.kind === "investment")))} investments + ${cad(amount(accounts.filter((a) => a.kind !== "cash" && a.kind !== "investment" && a.kind !== "liability")))} other assets = ${cad(m.assets)}`;
   const liabilityParts = accounts.filter((account) => account.kind === "liability")
     .map((account) => `${esc(account.name)} ${cad(account.shownBalance)}`).join(" + ") || "No recorded debt";
-  return `${pageHeading("The full picture", "Balance Sheet", "What you own, what you owe, and how your household is progressing.", `<button class="button primary" data-action="account-add">+ Add account</button><button class="button" data-modal="import">Import file</button><button class="button" disabled title="Account linking is not set up yet — accounts are added by hand.">Link account</button>`)}
+  return `${pageHeading("The full picture", "Balance Sheet", "What you own, what you owe, and how your household is progressing.", `<button class="button primary" data-action="account-add">+ Add account</button><button class="button" disabled title="Account linking is not set up yet — accounts are added by hand.">Link account</button>`)}
     <div class="grid stats-grid">${statCard("Assets", cad(m.assets), "Cash + investment accounts", "◫", assetParts)}${statCard("Liquid Assets", cad(m.liquid), "Accessible cash balances", "◉", `${cad(amount(accounts.filter((a) => a.kind === "cash")))} across recorded cash accounts = ${cad(m.liquid)}`)}${statCard("Illiquid Assets", cad(Math.max(0, subtractMoney(m.assets, m.liquid))), "Investments & long-term holdings", "▤", `${cad(m.assets)} − ${cad(m.liquid)} = ${cad(Math.max(0, subtractMoney(m.assets, m.liquid)))}`)}${statCard("Net Worth", cad(m.netWorth), "Assets less all liabilities", "↗", `${cad(m.assets)} − ${cad(m.debt)} = ${cad(m.netWorth)}`)}</div>
     ${sectionCard("Ownership Breakdown", "Personal accounts and the shared household bucket. Joint balances are included once in Combined Household.", `<div class="table-wrap owner-table-wrap"><table class="owner-balance-table mobile-table"><thead><tr>${["Owner","Liquid assets","Investments","Total assets","Liabilities","Net worth"].map((label)=>`<th>${esc(label)}</th>`).join("")}</tr></thead><tbody>${rows}<tr class="household-total"><td data-label="Owner"><strong>Household total</strong></td><td data-label="Liquid assets" class="amount">${cad(amount(accounts.filter((a)=>a.kind==="cash")))}</td><td data-label="Investments" class="amount">${cad(amount(accounts.filter((a)=>a.kind==="investment")))}</td><td data-label="Total assets" class="amount">${cad(m.assets)}</td><td data-label="Liabilities" class="amount">${cad(m.debt)}</td><td data-label="Net worth" class="amount">${cad(m.netWorth)}</td></tr></tbody></table></div>`, `<label class="muted" style="font-size:10px">Shared money in one-person view <strong>${jointShare}%</strong></label><input id="jointShare" type="range" min="0" max="100" value="${jointShare}" style="width:95px;accent-color:#32865a">`)}
     <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Money Health</h2><p>Indicators based on tracked data, with plain explanations.</p></div></div><div class="ratio-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">${ratioCard("Savings Rate", pct(m.savingsRate, 1), "Actual income less expenses", `${cad(subtractMoney(m.income,m.expenses))} ÷ ${cad(m.income)} = ${pct(m.savingsRate,1)}`)}${ratioCard("Debt-to-Income Ratio", pct(m.dti, 1), "Scheduled debt payments ÷ gross", `${cad(m.monthlyDebtPayments)} ÷ ${cad(m.grossMonthly)} = ${pct(m.dti,1)}`)}${ratioCard("Liquidity Ratio / Emergency Runway", `${m.liquidRatio.toFixed(1)} mo`, "Target: 3–6 months", `${cad(m.liquid)} ÷ ${cad(m.essentials)} essential expenses = ${m.liquidRatio.toFixed(1)} months`)}${ratioCard("Debt-to-Asset Ratio", pct(m.debtAsset, 1), "Liabilities ÷ assets", `${cad(m.debt)} ÷ ${cad(m.assets)} = ${pct(m.debtAsset,1)}`)}</div></section></div>
@@ -1209,11 +1212,10 @@ function ledgerScreen() {
   const accounts=["All accounts",...new Set(state.transactions.map((transaction)=>transaction.account).filter(Boolean))];
   const shownPurchases = fromCents(transactions.filter((transaction) => transaction.type === "expense")
     .reduce((sum, transaction) => sum + toCents(transaction.shownAmount), 0));
-  return `${pageHeading("Every dollar, in the right place", "Smart Ledger", "Card purchases count as expenses; repayments and transfers stay neutral.", `<button class="button" data-action="transaction-add">+ Add income / debt payment</button><button class="button" data-action="card-credit-add">+ Record card credit</button><button class="button" data-action="receipt-manual">+ Add itemized expense</button><button class="button primary" data-modal="import">Open CSV</button>`)}
-    <div class="notice bank-sync-status">CSV import works and can be used to bring in transactions.</div>
+  return `${pageHeading("Every dollar, in the right place", "Smart Ledger", "Card purchases count as expenses; repayments and transfers stay neutral.", `<button class="button" data-action="transaction-add">+ Add income / debt payment</button><button class="button" data-action="card-credit-add">+ Record card credit</button><button class="button" data-action="receipt-manual">+ Add itemized expense</button>`)}
     <div class="grid stats-grid">${statCard("Actual income", cad(metrics().income), "Cleared deposits only", "↗", `${cad(metrics().income)} actual income`)}${statCard("Purchases & bills", cad(shownPurchases), "Sum of expense rows shown, before returns", "↘", `${cad(shownPurchases)} in displayed expense rows`)}${statCard("Monthly Debt Paid", cad(metrics().debtPaid), "Not double-counted as an expense", "⌁", `${cad(metrics().debtPaid)} cleared repayments`)}${statCard("Investment contributions", cad(metrics().invested), "Tracked separately from spending", "◉", `${cad(metrics().invested)} contributions`)}</div>
     <section class="card section-card"><div class="section-title-row"><div><h2>Transactions</h2><p class="muted" style="font-size:11px;margin:5px 0 0">${transactions.length} records · use Split to allocate a multi-category purchase</p></div><button class="button small" data-action="merchant-rules">Merchant rules (${state.merchantRules.length})</button></div><div class="filter-row"><input class="input search-input" id="ledgerSearch" value="${esc(search)}" placeholder="Search merchant, category, account…"><select class="select" id="kindFilter">${["All kinds","Income","Expenses","Transfers","Scheduled"].map((kind)=>`<option ${ledgerFilters.kind===kind?"selected":""}>${kind}</option>`).join("")}</select><select class="select" id="merchantFilter">${merchants.map((merchant)=>`<option ${ledgerFilters.merchant===merchant?"selected":""}>${esc(merchant)}</option>`).join("")}</select><select class="select" id="categoryFilter">${categories.map((category) => `<option ${category === categoryFilter ? "selected" : ""}>${esc(category)}</option>`).join("")}</select><select class="select" id="ownerFilter">${owners.map((owner)=>`<option ${ledgerFilters.owner===owner?"selected":""}>${owner}</option>`).join("")}</select><select class="select" id="accountFilter">${accounts.map((account)=>`<option ${ledgerFilters.account===account?"selected":""}>${esc(account)}</option>`).join("")}</select></div><div class="table-wrap ledger-table-wrap"><table class="ledger-table mobile-table">${ledgerTableHeader(["Date", "Merchant", "Category", "Owner", "Account", "Amount", "Actions"])}<tbody>${transactions.length ? transactions.map(transactionRow).join("") : `<tr><td colspan="7" class="empty-state">No transactions match these filters.</td></tr>`}</tbody></table></div></section>
-    <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Account routing rules</h2><p>Automatically keep movement separate from spending</p></div></div><div class="metric-list"><div class="metric-row"><span>Chequing → card / loan</span><strong><span class="pill green">Debt repayment · neutral</span></strong></div><div class="metric-row"><span>Chequing → TFSA / RRSP / FHSA</span><strong><span class="pill green">Investment contribution</span></strong></div><div class="metric-row"><span>Account → account / e-Transfer</span><strong><span class="pill">Internal transfer · neutral</span></strong></div><div class="metric-row"><span>Credit card swipe</span><strong><span class="pill amber">Expense + liability</span></strong></div></div></section><section class="card"><div class="card-header"><div><h2>Smart import</h2><p>Canadian bank CSVs · deduplicated by date, amount & last 4</p></div></div><div style="padding:0 18px 18px"><div class="notice">CSV imports are available now.</div></div></section></div>`;
+    <div class="grid content-grid"><section class="card"><div class="card-header"><div><h2>Account routing rules</h2><p>Automatically keep movement separate from spending</p></div></div><div class="metric-list"><div class="metric-row"><span>Chequing → card / loan</span><strong><span class="pill green">Debt repayment · neutral</span></strong></div><div class="metric-row"><span>Chequing → TFSA / RRSP / FHSA</span><strong><span class="pill green">Investment contribution</span></strong></div><div class="metric-row"><span>Account → account / e-Transfer</span><strong><span class="pill">Internal transfer · neutral</span></strong></div><div class="metric-row"><span>Credit card swipe</span><strong><span class="pill amber">Expense + liability</span></strong></div></div></section></div>`;
 }
 function suggestedDebtMonthlyTarget() {
   const cutoff=new Date(`${householdDate()}T12:00:00Z`);
@@ -1409,8 +1411,9 @@ const categoryPlanDefaults = [
   { id: "Debt Repayment", share: "Debt Repayment", weight: 10000 },
   { id: "Savings & Investments", share: "Savings & Investments", weight: 10000 }
 ];
-function categoryGroup(category, merchant, classification) {
-  return HouseholdMath.budgetCategoryFor(category, merchant, classification);
+function categoryGroup(category, merchant) {
+  const group = HouseholdMath.budgetCategoryFor(category, merchant);
+  return group === "Food — Needs" || group === "Food — Wants" ? "Food" : group;
 }
 function categoryPlanModel() {
   const transactions = monthlyBudgetTransactions();
@@ -1425,43 +1428,82 @@ function categoryPlanModel() {
     "Savings & Investments": payShares.Savings + payShares.Investments
   };
   const weights = { ...Object.fromEntries(categoryPlanDefaults.map((row)=>[row.id,row.weight])), ...(state.categoryAllocations || {}) };
-  const actual = Object.fromEntries(categoryPlanDefaults.map((row)=>[row.id,0]));
+  const categories = HouseholdMath.CATEGORY_PLAN_CATEGORIES;
+  const actual = Object.fromEntries(categories.map((id) => [id, 0]));
   for (const transaction of transactions) {
     if (transaction.type === "expense") {
-      const splits = Array.isArray(transaction.splits) && transaction.splits.length ? transaction.splits : [{ category: transaction.category, amount: transaction.amount, classification: transaction.classification }];
-      for (const split of splits) {
-        const group = categoryGroup(split.category || transaction.category, transaction.merchant, split.classification || transaction.classification);
-        if (actual[group] !== undefined) actual[group] += HouseholdMath.shareCents(amountCents(split, "amount"), transaction.owner, view, jointShare);
+      const total = amountCents(transaction, "amount");
+      const splits = Array.isArray(transaction.splits) && transaction.splits.length &&
+        transaction.splits.reduce((sum, split) => sum + amountCents(split, "amount"), 0) === total ? transaction.splits : null;
+      if (splits) {
+        const netSplits = splits.map((split) => {
+          const gross = amountCents(split, "amount");
+          const refund = Math.max(0, Math.min(gross, Number(split.refundedCents) || 0));
+          return { ...split, amountCents: gross - refund };
+        });
+        const amounts = HouseholdMath.splitShares(netSplits, transaction.owner, view, jointShare,
+          HouseholdMath.transactionNetExpenseCents(transaction, view, jointShare));
+        netSplits.forEach((split, index) => {
+          const group = categoryGroup(split.category || transaction.category, transaction.merchant);
+          if (actual[group] !== undefined) actual[group] += amounts[index];
+        });
+      } else {
+        const group = categoryGroup(transaction.category, transaction.merchant);
+        if (actual[group] !== undefined) actual[group] += HouseholdMath.transactionNetExpenseCents(transaction, view, jointShare);
       }
     } else if (transaction.type === "transfer" && ["Debt repayment", "General savings", "Investment contribution"].includes(transaction.category)) {
-      const group = categoryGroup(transaction.category, transaction.merchant, transaction.classification);
+      const group = categoryGroup(transaction.category, transaction.merchant);
       actual[group] += HouseholdMath.shareCents(amountCents(transaction, "amount"), transaction.owner, view, jointShare);
     }
   }
-  const adjustments = Object.fromEntries(Object.entries(state.categoryBudgetAdjustments || {}).map(([category, cents]) => [
-    category,
-    view === "Combined Household" ? Number(cents) : HouseholdMath.shareCents(Number(cents), "Joint", view, jointShare)
-  ]));
-  const rows = categoryPlanDefaults.map((row) => {
+  const adjustments = Object.fromEntries(categories.map((id) => [id, 0]));
+  for (const [category, cents] of Object.entries(state.categoryBudgetAdjustments || {})) {
+    const id = category === "Food — Needs" || category === "Food — Wants" ? "Food" : category;
+    if (adjustments[id] !== undefined) adjustments[id] += view === "Combined Household"
+      ? Number(cents) : HouseholdMath.shareCents(Number(cents), "Joint", view, jointShare);
+  }
+  const legacyPlanned = Object.fromEntries(categories.map((id) => [id, 0]));
+  const legacyPercentages = Object.fromEntries(categories.map((id) => [id, 0]));
+  const sharePoints = {
+    Needs: HouseholdMath.toBasisPoints(state.budget.find((item) => item.category === "Essentials")?.target || 0),
+    Wants: HouseholdMath.toBasisPoints(state.budget.find((item) => item.category === "Fun / Wants")?.target || 0),
+    "Debt Repayment": HouseholdMath.toBasisPoints(state.budget.find((item) => item.category === "Debt Payoff")?.target || 0),
+    "Savings & Investments": HouseholdMath.toBasisPoints(state.budget.find((item) => item.category === "General Savings")?.target || 0) +
+      HouseholdMath.toBasisPoints(state.budget.find((item) => item.category === "Investments / Wealth")?.target || 0)
+  };
+  categoryPlanDefaults.forEach((row) => {
     const peers = categoryPlanDefaults.filter((candidate)=>candidate.share===row.share);
-    const groupTarget = row.share === "Savings & Investments"
-      ? shareDollars[row.share]
-      : shareDollars[row.share];
+    const groupTarget = shareDollars[row.share];
     const peersWeight = peers.reduce((sum,candidate)=>sum+Number(weights[candidate.id] ?? candidate.weight),0);
     const peerIndex = peers.indexOf(row);
     const before = peers.slice(0,peerIndex).reduce((sum,candidate)=>sum+roundedDivision(groupTarget*Number(weights[candidate.id] ?? candidate.weight),Math.max(1,peersWeight)),0);
     const baseCents = peerIndex===peers.length-1 ? groupTarget-before : roundedDivision(groupTarget*Number(weights[row.id] ?? row.weight),Math.max(1,peersWeight));
-    const plannedCents = baseCents + Number(adjustments[row.id] || 0);
-    return { ...row, weight:Number(weights[row.id] ?? row.weight), plannedCents, spentCents:actual[row.id] || 0, remainingCents:plannedCents-(actual[row.id]||0) };
+    const id = row.id.startsWith("Food — ") ? "Food" : row.id;
+    legacyPlanned[id] += baseCents;
+    legacyPercentages[id] += peersWeight
+      ? sharePoints[row.share] * Number(weights[row.id] ?? row.weight) / peersWeight
+      : peerIndex === peers.length - 1 ? sharePoints[row.share] : 0;
+  });
+  const derived = categories.map((id) => ({
+    id, weight: Math.floor(legacyPercentages[id]), remainder: legacyPercentages[id] % 1
+  }));
+  const remainder = 10000 - derived.reduce((sum, row) => sum + row.weight, 0);
+  derived.slice().sort((a, b) => b.remainder - a.remainder).slice(0, remainder).forEach((row) => { row.weight += 1; });
+  const percentages = state.categoryPlanPercentages || Object.fromEntries(derived.map((row) => [row.id, row.weight]));
+  const customAmounts = state.categoryPlanPercentages
+    ? HouseholdMath.allocateBasisPointCents(incomeCents, categories.map((id) => percentages[id])) : null;
+  const rows = categories.map((id, index) => {
+    const plannedCents = (customAmounts ? customAmounts[index] : legacyPlanned[id]) + adjustments[id];
+    return { id, weight: percentages[id], plannedCents, spentCents: actual[id], remainingCents: plannedCents - actual[id] };
   });
   return { rows, incomeCents };
 }
 function categoryPlanMarkup() {
   const model = categoryPlanModel();
   const over = model.rows.filter((row)=>row.remainingCents<0);
-  const body = `<div class="table-wrap"><table class="mobile-table"><thead><tr><th>Category / share</th><th>Allocation within share</th><th>Planned</th><th>Spent</th><th>Remaining</th><th></th></tr></thead><tbody>${model.rows.map((row)=>`<tr><td data-label="Category / share"><strong>${esc(row.id)}</strong><small>${esc(row.share)}</small></td><td data-label="Allocation within share"><input class="input category-plan-weight" type="number" min="0" max="100" step="0.01" value="${(row.weight/100).toFixed(2)}" data-category-id="${esc(row.id)}" aria-label="${esc(row.id)} allocation percent"></td><td data-label="Planned" class="amount">${cad(fromCents(row.plannedCents))}</td><td data-label="Spent" class="amount">${cad(fromCents(row.spentCents))}</td><td data-label="Remaining" class="amount ${row.remainingCents<0?"overdue":""}">${row.remainingCents<0?`Over by ${cad(fromCents(-row.remainingCents))}`:cad(fromCents(row.remainingCents))}</td><td data-label="Action">${row.remainingCents<0&&view==="Combined Household"?`<button class="table-action" data-action="budget-cover" data-category-id="${esc(row.id)}">Cover overage</button>`:""}</td></tr>`).join("")}</tbody></table></div><div class="classification-bulk"><button type="button" class="button primary" data-action="category-plan-save">Save category allocations</button><span class="muted">Share totals are based on ${cad(fromCents(model.incomeCents))} income received and reconcile to the cent.</span></div>`;
+  const body = `<div class="table-wrap"><table class="mobile-table"><thead><tr><th>Category</th><th>Allocation of income</th><th>Planned</th><th>Spent</th><th>Remaining</th><th></th></tr></thead><tbody>${model.rows.map((row)=>`<tr><td data-label="Category"><strong>${esc(row.id)}</strong></td><td data-label="Allocation of income"><input class="input category-plan-weight" type="number" min="0" max="100" step="0.01" value="${(row.weight/100).toFixed(2)}" data-category-id="${esc(row.id)}" aria-label="${esc(row.id)} allocation percent"></td><td data-label="Planned" class="amount">${cad(fromCents(row.plannedCents))}</td><td data-label="Spent" class="amount">${cad(fromCents(row.spentCents))}</td><td data-label="Remaining" class="amount ${row.remainingCents<0?"overdue":""}">${row.remainingCents<0?`Over by ${cad(fromCents(-row.remainingCents))}`:cad(fromCents(row.remainingCents))}</td><td data-label="Action">${row.remainingCents<0&&view==="Combined Household"?`<button class="table-action" data-action="budget-cover" data-category-id="${esc(row.id)}">Cover overage</button>`:""}</td></tr>`).join("")}</tbody></table></div><div class="classification-bulk"><button type="button" class="button primary" data-action="category-plan-save">Save category allocations</button><span class="muted">Allocations must total 100% of ${cad(fromCents(model.incomeCents))} income received this month.</span></div>`;
   const alerts = over.length ? `<div class="notice warning">${over.map((row)=>`${esc(row.id)} — over by ${cad(fromCents(-row.remainingCents))}`).join("<br>")}</div>` : "";
-  return sectionCard("Category plan", "This month's received income is distributed within the five household shares. Needs/Wants food totals follow each item's mark.", `${alerts}${body}`);
+  return sectionCard("Category Plan", "This month's income and spending, organized by category.", `${alerts}${body}`);
 }
 function creditScoreScreen() {
   const entries = (state.creditScoreHistory || []).slice().sort((a, b) => b.date.localeCompare(a.date));
@@ -1677,14 +1719,11 @@ function modalMarkup() {
       : `<div class="modal-actions"><button type="button" class="button" data-action="receipt-delete-ask" data-receipt-id="${esc(receipt.id)}">Remove expense & proof</button><button type="button" class="button primary" data-action="modal-close">Done</button></div>`;
     return `<div class="modal-backdrop" data-action="backdrop"><section class="modal receipt-modal"><div class="modal-head"><div><div class="eyebrow">Saved expense proof</div><h2>${esc(receipt.merchant)}</h2><p class="subtitle">${dateLabel(receipt.date)} · ${esc(displayName(receipt.owner||"Household"))}</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><div class="receipt-card-actions"><strong>${matched?"Matched to bank file":"Not matched yet"}</strong><button type="button" class="button small" data-action="receipt-match-toggle" data-receipt-id="${esc(receipt.id)}" data-matched="${matched?"true":"false"}">${matched?"Mark not matched":"Mark matched"}</button></div><ul class="receipt-item-list">${(receipt.items||[]).map((item,index)=>`<li class="flag-card"><span>${esc(item.name)} · ${Number(item.quantity||1)} × ${cad(fromCents(Number(item.unitPriceCents??receiptItemCents(item))))} · ${esc(item.category||item.bucket||"Uncategorized")}</span><strong>${cad(fromCents(receiptItemCents(item)))}</strong><button type="button" class="button small" data-action="return-task-create" data-transaction-id="${esc(receipt.expenseTransactionId)}" data-item-index="${index}">Consider return</button></li>`).join("")}</ul>${agreementMarkup(receipt)}${receipt.hasAttachment?`<a class="button" href="/api/receipts/${encodeURIComponent(receipt.id)}/file" target="_blank" rel="noopener">Open original ${receipt.attachmentType==="application/pdf"?"PDF":"photo"}</a>`:""}${removeActions}</section></div>`;
   }
-  if (modal === "import") {
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Canadian bank statements</div><h2>Import a CSV statement</h2><p class="subtitle" style="margin-top:6px">RBC, TD, CIBC, BMO, Scotiabank, Tangerine, EQ Bank and standard CSV formats.</p></div><button type="button" class="modal-close" data-action="modal-close">×</button></div><div class="form-row"><label for="csvOwner">Account owner</label><select class="select" id="csvOwner" style="width:100%"><option>Partner A</option><option>Partner B</option><option>Joint</option></select></div><div class="grid two-col"><div class="form-row"><label for="csvKind">Account type</label><select class="select" id="csvKind" style="width:100%"><option value="cash">Chequing / savings</option><option value="liability">Credit card</option></select></div><div class="form-row"><label for="csvAccount">Account name</label><input class="input" id="csvAccount" style="width:100%" value="Imported chequing"></div></div><div class="form-row"><label for="csvLast4">Last 4 digits (for duplicate protection)</label><input class="input" id="csvLast4" maxlength="4" value="0000" style="width:100%"></div><div class="drop-zone" id="dropZone"><strong>Drop your CSV statement here</strong>or <label class="button small" for="csvFile">choose a file</label><input type="file" id="csvFile" accept=".csv,text/csv" hidden><div id="fileName" style="margin-top:8px">Your statement is processed by this server.</div></div><div class="modal-actions"><button type="button" class="button" data-action="modal-close">Cancel</button><button type="button" class="button primary" id="importButton">Import transactions</button></div></section></div>`;
-  }
   if (modal === "connect") {
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Secure connection</div><h2>Connect a financial account</h2><p class="subtitle" style="margin-top:6px">Read-only data connections for your household workspace.</p></div><button class="modal-close" data-action="modal-close">×</button></div>${plaidConfigured ? `<div class="notice">Plaid is configured. Credentials and access tokens stay on the backend.</div><div class="form-row" style="margin-top:16px"><label>Connection environment</label><select class="select" style="width:100%" id="plaidEnvironment"><option>Sandbox</option><option>Limited Production</option></select></div><button class="button primary" style="width:100%" data-action="plaid-connect">Connect with Plaid</button><div id="plaidResult" class="muted" style="font-size:11px;margin-top:10px"></div>` : `<div class="notice warning">${plaidUnavailable ? "Plaid linking is not set up yet." : "Bank sync not connected. Plaid is not configured on this server (missing PLAID_CLIENT_ID or PLAID_SECRET)."} Use the CSV importer to bring in a statement instead.</div><button class="button primary" style="width:100%;margin-top:14px" data-modal="import">Import a CSV statement</button>`}<hr style="border:0;border-top:1px solid var(--line);margin:18px 0"><div class="account-head"><div><div class="account-name">Joint account duplicate shield</div><div class="account-sub">Mute duplicate account feeds when already linked by your partner.</div></div><button class="button small" data-action="toggle-muted">Mark as muted</button></div><div class="modal-actions"><button class="button" data-action="modal-close">Done</button></div></section></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Secure connection</div><h2>Connect a financial account</h2><p class="subtitle" style="margin-top:6px">Read-only data connections for your household workspace.</p></div><button class="modal-close" data-action="modal-close">×</button></div>${plaidConfigured ? `<div class="notice">Plaid is configured. Credentials and access tokens stay on the backend.</div><div class="form-row" style="margin-top:16px"><label>Connection environment</label><select class="select" style="width:100%" id="plaidEnvironment"><option>Sandbox</option><option>Limited Production</option></select></div><button class="button primary" style="width:100%" data-action="plaid-connect">Connect with Plaid</button><div id="plaidResult" class="muted" style="font-size:11px;margin-top:10px"></div>` : `<div class="notice warning">${plaidUnavailable ? "Plaid linking is not set up yet." : "Bank sync not connected. Plaid is not configured on this server (missing PLAID_CLIENT_ID or PLAID_SECRET)."}</div>`}<hr style="border:0;border-top:1px solid var(--line);margin:18px 0"><div class="account-head"><div><div class="account-name">Joint account duplicate shield</div><div class="account-sub">Mute duplicate account feeds when already linked by your partner.</div></div><button class="button small" data-action="toggle-muted">Mark as muted</button></div><div class="modal-actions"><button class="button" data-action="modal-close">Done</button></div></section></div>`;
   }
   if (modal === "connect-choice") {
-    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Add a financial account</div><h2>Connect an account</h2><p class="subtitle">Choose how you want to add it. You can enter balances by hand or bring in bank activity.</p></div><button class="modal-close" data-action="modal-close" aria-label="Close choices">×</button></div><div class="connection-choices"><button class="button" data-action="connect-add-account"><strong>Add an account by hand</strong><span>Enter an account balance or loan details.</span></button><button class="button" data-action="connect-import"><strong>Import a bank file (CSV)</strong><span>Bring in transactions from a downloaded statement.</span></button><button class="button" data-action="connect-plaid-choice"><strong>Link a bank (Plaid)</strong><span>${plaidConfigured ? "Start a read-only bank connection." : "Check whether bank linking is available."}</span></button></div><div class="modal-actions"><button class="button" data-action="modal-close">Cancel</button></div></section></div>`;
+    return `<div class="modal-backdrop" data-action="backdrop"><section class="modal"><div class="modal-head"><div><div class="eyebrow">Add a financial account</div><h2>Connect an account</h2><p class="subtitle">Choose how you want to add an account.</p></div><button class="modal-close" data-action="modal-close" aria-label="Close choices">×</button></div><div class="connection-choices"><button class="button" data-action="connect-add-account"><strong>Add an account by hand</strong><span>Enter an account balance or loan details.</span></button><button class="button" data-action="connect-plaid-choice"><strong>Link a bank (Plaid)</strong><span>${plaidConfigured ? "Start a read-only bank connection." : "Check whether bank linking is available."}</span></button></div><div class="modal-actions"><button class="button" data-action="modal-close">Cancel</button></div></section></div>`;
   }
   if (modal === "schedule" || modal?.type === "schedule") {
     const item=modal?.type==="schedule"?state.schedule.find(entry=>entry.id===modal.id):null;
@@ -1816,7 +1855,6 @@ function bindGlobalEvents() {
   app.querySelectorAll(".sidebar [data-action], .topbar [data-action]").forEach((button)=>button.addEventListener("click",handleAction));
   app.querySelectorAll(".sidebar [data-modal]").forEach((button)=>button.addEventListener("click",()=>{
     modal = button.dataset.modal;
-    if (modal === "import") window.selectedCsv = null;
     render();
     bindModalEvents();
   }));
@@ -1894,7 +1932,6 @@ function bindPageEvents() {
   page.querySelectorAll("[data-view-receipt]").forEach((button)=>button.addEventListener("click",()=>{modal={type:"receipt-view",id:button.dataset.viewReceipt};render();bindModalEvents();}));
   page.querySelectorAll("[data-modal]").forEach((button)=>button.addEventListener("click",()=>{
     modal=button.dataset.modal;
-    if(modal==="import")window.selectedCsv=null;
     render();
     bindModalEvents();
   }));
@@ -2078,7 +2115,6 @@ async function handleAction(event) {
   if (action === "modal-close") {modal="";render();}
   if (action === "backdrop" && event.target.classList.contains("modal-backdrop")) {modal="";render();}
   if (action === "connect-add-account") {modal={type:"account"};render();bindModalEvents();}
-  if (action === "connect-import") {modal="import";window.selectedCsv=null;render();bindModalEvents();}
   if (action === "connect-plaid-choice") {modal="connect";render();bindModalEvents();}
   if (action === "add-split") {const lines=readSplitLines();lines.push({category:"Shopping",amount:0});modal.lines=lines;render();bindModalEvents();}
   if (action === "split-save") await saveSplit();
@@ -2209,16 +2245,15 @@ async function handleAction(event) {
   if (action === "category-plan-save") {
     const weights = {};
     for (const input of app.querySelectorAll(".category-plan-weight")) {
-      const percent = Number(input.value);
-      if (!Number.isFinite(percent) || percent < 0 || percent > 100) { showToast("Category allocations must be between 0 and 100%."); return; }
-      weights[input.dataset.categoryId] = Math.round(percent * 100);
+      const percent = input.value.trim();
+      if (!HouseholdMath.isNonNegativeDecimal(percent, 2) || Number(percent) > 100) { showToast("Enter category allocations from 0 to 100%, with at most two decimal places."); return; }
+      weights[input.dataset.categoryId] = HouseholdMath.toBasisPoints(percent);
     }
-    for (const share of new Set(categoryPlanDefaults.map((row)=>row.share))) {
-      const sum = categoryPlanDefaults.filter((row)=>row.share===share).reduce((total,row)=>total+(weights[row.id]||0),0);
-      if (sum !== 10000) { showToast(`${share} category allocations must add up to 100.00%.`); return; }
+    if (HouseholdMath.CATEGORY_PLAN_CATEGORIES.reduce((sum, id) => sum + (weights[id] || 0), 0) !== 10000) {
+      showToast("Category allocations must add up to 100.00%."); return;
     }
-    state.categoryAllocations = weights;
-    if (await persist()) { render(); showToast("Category allocations saved; each share still reconciles exactly."); }
+    state.categoryPlanPercentages = weights;
+    if (await persist()) { render(); showToast("Category allocations saved."); }
     return;
   }
   if (action === "budget-cover") {
@@ -2227,8 +2262,7 @@ async function handleAction(event) {
     const target = model.rows.find((row)=>row.id===event.currentTarget.dataset.categoryId);
     if (!target || target.remainingCents >= 0) { showToast("That category has no overage to cover."); return; }
     let needed = -target.remainingCents;
-    const donors = model.rows.filter((row)=>row.id!==target.id&&row.remainingCents>0).sort((a,b)=>
-      Number(b.share===target.share)-Number(a.share===target.share) || b.remainingCents-a.remainingCents);
+    const donors = model.rows.filter((row)=>row.id!==target.id&&row.remainingCents>0).sort((a,b)=>b.remainingCents-a.remainingCents);
     const available = donors.reduce((sum,row)=>sum+row.remainingCents,0);
     if (available < needed) { showToast(`There is only ${cad(fromCents(available))} remaining across other categories; the overage cannot be covered without exceeding income.`); return; }
     const movedEntries = [];
@@ -2562,7 +2596,7 @@ function bindModalEvents() {
     }
   });
   app.querySelectorAll(".modal-backdrop[data-action], .modal [data-action]").forEach((button)=>button.addEventListener("click",handleAction));
-  app.querySelectorAll(".modal [data-modal]").forEach((button)=>button.addEventListener("click",()=>{modal=button.dataset.modal;if(modal==="import")window.selectedCsv=null;render();bindModalEvents();}));
+  app.querySelectorAll(".modal [data-modal]").forEach((button)=>button.addEventListener("click",()=>{modal=button.dataset.modal;render();bindModalEvents();}));
   const accountType=app.querySelector("#accountForm select[name='accountType']");
   const accountForm=app.querySelector("#accountForm");
   if (accountType && accountForm) {
@@ -2690,14 +2724,6 @@ function bindModalEvents() {
     categorySelect.addEventListener("change",()=>{categoryExplicit=true;updateSuggestion();});
     markSelect.addEventListener("change",()=>{markExplicit=true;updateWantChoice();});
     updateSuggestion();
-  }
-  const file=app.querySelector("#csvFile");
-  if (file) {
-    file.addEventListener("change",()=>{window.selectedCsv=file.files[0]||null;app.querySelector("#fileName").textContent=window.selectedCsv?window.selectedCsv.name:"Your statement is processed by this server.";});
-    const drop=app.querySelector("#dropZone");
-    ["dragenter","dragover"].forEach((name)=>drop.addEventListener(name,(event)=>{event.preventDefault();drop.classList.add("dragover");}));
-    ["dragleave","drop"].forEach((name)=>drop.addEventListener(name,(event)=>{event.preventDefault();drop.classList.remove("dragover");if(name==="drop"&&event.dataTransfer.files.length){window.selectedCsv=event.dataTransfer.files[0];app.querySelector("#fileName").textContent=window.selectedCsv.name;}}));
-    app.querySelector("#importButton").addEventListener("click",importCsv);
   }
   const splitAmounts=app.querySelectorAll(".split-amount");
   splitAmounts.forEach((input)=>input.addEventListener("input",()=>{
@@ -3358,19 +3384,6 @@ async function toggleReceiptMatched(receiptId, matched) {
     showToast(matched?"Receipt marked matched to bank file.":"Receipt marked not matched.");
   }catch(error){showToast(error.message||"Could not update receipt match status.");}
 }
-async function importCsv() {
-  const file=window.selectedCsv;
-  if(!file){showToast("Choose a CSV statement to import.");return;}
-  const csv=await file.text();
-  const account={owner:app.querySelector("#csvOwner").value,name:app.querySelector("#csvAccount").value,last4:app.querySelector("#csvLast4").value,kind:app.querySelector("#csvKind").value};
-  const response=await fetch("/api/transactions/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({csv,account})});
-  const result=await response.json();
-  if(!response.ok){showToast(result.error);return;}
-  state=result.state;
-  modal="";
-  render();
-  showToast(`${result.imported} transaction(s) imported; ${result.duplicates} duplicate(s) skipped.`);
-}
 async function saveSplit() {
   const transaction=state.transactions.find((item)=>item.id===modal.splitId);
   const receipt=receiptForTransaction(transaction);
@@ -3421,6 +3434,7 @@ async function persist({classificationChangeReason, budgetCoverReason}={}) {
       accountantMessage:state.accountantMessage,
       creditScoreHistory:state.creditScoreHistory,
       categoryAllocations:state.categoryAllocations,
+      categoryPlanPercentages:state.categoryPlanPercentages,
       categoryBudgetAdjustments:state.categoryBudgetAdjustments,
       investmentRooms:state.investmentRooms,
       classificationChangeReason,

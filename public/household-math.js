@@ -3,6 +3,12 @@
   if (typeof module === "object" && module.exports) module.exports = math;
   else root.HouseholdMath = math;
 })(globalThis, function () {
+  const CATEGORY_PLAN_CATEGORIES = [
+    "Housing", "Utilities", "Food", "Transportation", "Insurance", "Health & Personal Care",
+    "Family & Childcare", "Entertainment & Leisure", "Miscellaneous / Irregular",
+    "Debt Repayment", "Savings & Investments"
+  ];
+
   function toCents(value) {
     const text = String(value ?? "0").trim();
     const match = text.match(/^(-?)(\d+)(?:\.(\d*))?$/);
@@ -352,6 +358,7 @@
   }
 
   return {
+    CATEGORY_PLAN_CATEGORIES,
     calculateLedger,
     countsTowardSpending,
     calculateBudgetPlan,
